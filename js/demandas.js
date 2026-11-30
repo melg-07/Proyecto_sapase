@@ -371,10 +371,32 @@ function renderJefeArchivosSummary() {
   const area = _areasCache.find(item => String(item.id) === String(currentUser.area_id))
     || _areasCache.find(item => item.nombre === currentUser.area);
   const areaIndex = area ? _areasCache.indexOf(area) : -1;
-  const total = demandas.length;
-  const pendientes = demandas.filter(d => d.estado === 'Pendiente').length;
-  const enProceso = demandas.filter(d => d.estado === 'En proceso').length;
-  const atendidas = demandas.filter(d => d.estado === 'Atendida').length;
+  const pendientesEnvio = demandas.filter(esPendienteEnvio);
+  const enGestion = demandas.filter(d => !esPendienteEnvio(d));
+  const renderConteos = lista => {
+    const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
+    const enProceso = lista.filter(d => d.estado === 'En proceso').length;
+    const atendidas = lista.filter(d => d.estado === 'Atendida').length;
+    return `
+      <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+        <div style="text-align:center;">
+          <div style="font-size:18px; font-weight:700; color:var(--guinda-dark);">${lista.length}</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Total</div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:18px; font-weight:700; color:var(--gold);">${pendientes}</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Pendientes</div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:18px; font-weight:700; color:#1565C0;">${enProceso}</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">En Proceso</div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:18px; font-weight:700; color:#2E7D32;">${atendidas}</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas</div>
+        </div>
+      </div>`;
+  };
 
   document.getElementById('archivos-area-num').textContent = `AREA ${areaIndex >= 0 ? String(areaIndex + 1).padStart(2, '0') : '—'}`;
   document.getElementById('archivos-area-title').textContent = area ? area.nombre : (currentUser.area || '—');
@@ -385,25 +407,14 @@ function renderJefeArchivosSummary() {
     ? (area.activa ? '<span class="badge badge-green">Activa</span>' : '<span class="badge badge-red">Inactiva</span>')
     : '';
   document.getElementById('archivos-area-count').innerHTML = `
-    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-      <div style="text-align:center;">
-        <div style="font-size:18px; font-weight:700; color:var(--guinda-dark);">${total}</div>
-        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Total</div>
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:stretch;">
+      <div style="padding:10px 12px; border:1px solid #eee; border-radius:8px;">
+        <div style="font-size:11px; font-weight:700; color:var(--gray); margin-bottom:8px;">SIN ASIGNAR</div>
+        ${renderConteos(pendientesEnvio)}
       </div>
-      <div style="width:1px; background:#ddd; align-self:stretch;"></div>
-      <div style="text-align:center;">
-        <div style="font-size:18px; font-weight:700; color:var(--gold);">${pendientes}</div>
-        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Pendientes</div>
-      </div>
-      <div style="width:1px; background:#ddd; align-self:stretch;"></div>
-      <div style="text-align:center;">
-        <div style="font-size:18px; font-weight:700; color:#1565C0;">${enProceso}</div>
-        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">En Proceso</div>
-      </div>
-      <div style="width:1px; background:#ddd; align-self:stretch;"></div>
-      <div style="text-align:center;">
-        <div style="font-size:18px; font-weight:700; color:#2E7D32;">${atendidas}</div>
-        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas</div>
+      <div style="padding:10px 12px; border:1px solid #eee; border-radius:8px;">
+        <div style="font-size:11px; font-weight:700; color:var(--gray); margin-bottom:8px;">Enviadas a subarea / En proceso / Atendidas</div>
+        ${renderConteos(enGestion)}
       </div>
     </div>`;
 }
@@ -465,6 +476,10 @@ function tieneObservacionesPendientes(d) {
   return Array.isArray(d.reportes) && d.reportes.some(r => !r.resuelto);
 }
 
+function esPendienteEnvio(d) {
+  return (!d.subarea_id && d.estado === 'Pendiente') || tieneObservacionesPendientes(d);
+}
+
 function renderArchivosTable(list) {
   const tbody          = document.getElementById('archivos-table');
   const isAdmin         = currentUser && isAdminLevel(currentUser.rol);
@@ -514,9 +529,6 @@ function renderArchivosTable(list) {
     </tr>
   `;
   };
-
-  const esPendienteEnvio = d =>
-    (!d.subarea_id && d.estado === 'Pendiente') || tieneObservacionesPendientes(d);
 
   const puedeEnviarDesdeEstaSubarea = puedeEnviarDesdeSubarea();
   const esPendiente = d => {
