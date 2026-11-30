@@ -589,9 +589,14 @@ async function confirmCambioEstado() {
     showToast('Debes adjuntar un archivo para continuar', 'error');
     return;
   }
+  const nota = document.getElementById('cambio-estado-nota').value.trim();
+  if (!nota) {
+    showToast('Debes agregar una nota para continuar', 'error');
+    document.getElementById('cambio-estado-nota').focus();
+    return;
+  }
   let editChangesSaved = false;
   try {
-    const nota    = document.getElementById('cambio-estado-nota')?.value.trim() || '';
     const id = _pendingEstadoId;
     if (_pendingEditEstadoPayload) {
       const editPayload = _pendingEditEstadoPayload;
