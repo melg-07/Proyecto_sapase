@@ -302,6 +302,38 @@ async function apiEliminarAdjuntoDemanda(demandaId, adjuntoId) {
   });
 }
 
+async function apiReemplazarArchivoHistorial(demandaId, historialId, file) {
+  const endpoint = '/demandas/' + encodeURIComponent(demandaId)
+    + '/historial-estados/' + encodeURIComponent(historialId) + '/archivo';
+  const fd = new FormData();
+  fd.append('archivo', file, file.name);
+  const currentToken = sessionStorage.getItem(getSessionStorageKey()) || _token;
+  const res = await fetch(API_BASE + endpoint, {
+    method: 'PUT',
+    headers: currentToken ? { Authorization: 'Bearer ' + currentToken } : {},
+    body: fd,
+  });
+  let data;
+  try {
+    data = await res.json();
+  } catch (_) {
+    throw new Error(`Error del servidor (${res.status})`);
+  }
+  if (!res.ok) {
+    if (res.status === 401) { clearTokenForCurrentPage(); doLogout(true); }
+    throw new Error(data.error || 'Error al reemplazar el documento');
+  }
+  return data;
+}
+
+async function apiRetirarArchivoHistorial(demandaId, historialId) {
+  return apiFetch(
+    '/demandas/' + encodeURIComponent(demandaId)
+      + '/historial-estados/' + encodeURIComponent(historialId) + '/archivo',
+    { method: 'DELETE' }
+  );
+}
+
 async function apiTransferirDemanda(id, area_destino_id, comentario) {
   await apiFetch('/demandas/' + id + '/transferir', {
     method: 'POST',

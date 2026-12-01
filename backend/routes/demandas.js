@@ -354,7 +354,7 @@ async function loadDemandaDetails(id) {
   );
 
   const [histEst] = await db.execute(
-    `SELECT he.creado_en, he.estado_anterior, he.estado_nuevo,
+    `SELECT he.id, he.creado_en, he.estado_anterior, he.estado_nuevo,
             he.archivo_nombre, he.archivo_ruta, he.comentario, u.nombre AS cambiado_por
      FROM historial_estados he
      LEFT JOIN usuarios u ON he.cambiado_por = u.id
@@ -806,6 +806,173 @@ router.delete('/:id/adjuntos/:adjuntoId', soloAdmin, async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message || 'Error al eliminar el documento' });
+  }
+});
+
+router.put('/:id/historial-estados/:historialId/archivo', soloAdmin, (req, res, next) => {
+  upload.single('archivo')(req, res, err => {
+    if (err) {
+      limpiarArchivosSubidos(req.file ? [req.file] : []);
+      return res.status(400).json({ ok: false, error: err.message || 'No se pudo subir el archivo' });
+    }
+    next();
+  });
+}, async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ ok: false, error: 'Selecciona el documento de reemplazo' });
+  }
+
+  let connection;
+  let archivoNuevo = req.file.filename;
+  let confirmado = false;
+  try {
+    const [rows] = await db.execute(
+      `SELECT he.id, he.archivo_nombre, he.archivo_ruta, d.folio
+       FROM historial_estados he
+       JOIN demandas d ON BINARY he.demanda_id = BINARY d.id
+       WHERE he.id = ? AND BINARY he.demanda_id = BINARY ?`,
+      [req.params.historialId, req.params.id]
+    );
+    if (!rows.length) {
+      limpiarArchivosSubidos([req.file]);
+      return res.status(404).json({ ok: false, error: 'Registro del historial no encontrado' });
+    }
+
+    archivoNuevo = renombrarConFolio(req.file.filename, rows[0].folio);
+    if (!fs.existsSync(path.join(uploadsDir, path.basename(archivoNuevo)))) {
+      throw new Error('No se pudo guardar el nuevo documento en el servidor');
+    }
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [updated] = await connection.execute(
+      `UPDATE historial_estados
+       SET archivo_nombre = ?, archivo_ruta = ?
+       WHERE id = ? AND BINARY demanda_id = BINARY ?`,
+      [req.file.originalname, archivoNuevo, req.params.historialId, req.params.id]
+    );
+    if (!updated.affectedRows) {
+      throw new Error('El registro del historial ya no está disponible');
+    }
+
+    await connection.execute(
+      'INSERT INTO historial_ediciones (demanda_id, editado_por, campos_editados) VALUES (?, ?, ?)',
+      [
+        req.params.id,
+        req.user.id,
+        JSON.stringify({
+          'Documento de historial reemplazado': {
+            antes: rows[0].archivo_ruta ? (rows[0].archivo_nombre || 'Documento') : 'Sin documento',
+            despues: req.file.originalname,
+          },
+        }),
+      ]
+    );
+    await connection.commit();
+    confirmado = true;
+
+    let warning = null;
+    const archivoAnterior = path.basename(String(rows[0].archivo_ruta || ''));
+    if (archivoAnterior && archivoAnterior !== '.' && archivoAnterior !== path.basename(archivoNuevo)) {
+      try {
+        fs.unlinkSync(path.join(uploadsDir, archivoAnterior));
+      } catch (err) {
+        if (err.code !== 'ENOENT') {
+          log('ERROR', `[historial-estados] No se pudo eliminar ${archivoAnterior}: ${err.message}`);
+          warning = 'El documento se reemplazó, pero el archivo anterior no se pudo borrar del servidor';
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      data: { archivo_nombre: req.file.originalname, archivo_ruta: archivoNuevo },
+      ...(warning ? { warning } : {}),
+    });
+  } catch (err) {
+    if (connection && !confirmado) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[historial-estados] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
+    if (!confirmado) limpiarArchivosSubidos([req.file], [archivoNuevo]);
+    res.status(500).json({ ok: false, error: err.message || 'Error al reemplazar el documento' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.delete('/:id/historial-estados/:historialId/archivo', soloAdmin, async (req, res) => {
+  let connection;
+  let confirmado = false;
+  try {
+    const [rows] = await db.execute(
+      `SELECT he.id, he.archivo_nombre, he.archivo_ruta
+       FROM historial_estados he
+       WHERE he.id = ? AND BINARY he.demanda_id = BINARY ?`,
+      [req.params.historialId, req.params.id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ ok: false, error: 'Registro del historial no encontrado' });
+    }
+    if (!rows[0].archivo_ruta) {
+      return res.status(400).json({ ok: false, error: 'Este registro ya no tiene un documento adjunto' });
+    }
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [updated] = await connection.execute(
+      `UPDATE historial_estados SET archivo_ruta = NULL
+       WHERE id = ? AND BINARY demanda_id = BINARY ?`,
+      [req.params.historialId, req.params.id]
+    );
+    if (!updated.affectedRows) {
+      throw new Error('El registro del historial ya no está disponible');
+    }
+
+    await connection.execute(
+      'INSERT INTO historial_ediciones (demanda_id, editado_por, campos_editados) VALUES (?, ?, ?)',
+      [
+        req.params.id,
+        req.user.id,
+        JSON.stringify({
+          'Documento de historial retirado': {
+            antes: rows[0].archivo_nombre || 'Documento',
+            despues: 'Retirado',
+          },
+        }),
+      ]
+    );
+    await connection.commit();
+    confirmado = true;
+
+    let warning = null;
+    const archivoAnterior = path.basename(String(rows[0].archivo_ruta || ''));
+    if (archivoAnterior && archivoAnterior !== '.' && archivoAnterior !== '..') {
+      try {
+        fs.unlinkSync(path.join(uploadsDir, archivoAnterior));
+      } catch (err) {
+        if (err.code !== 'ENOENT') {
+          log('ERROR', `[historial-estados] No se pudo eliminar ${archivoAnterior}: ${err.message}`);
+          warning = 'El documento se retiró del historial, pero el archivo no se pudo borrar del servidor';
+        }
+      }
+    }
+
+    res.json({ ok: true, ...(warning ? { warning } : {}) });
+  } catch (err) {
+    if (connection && !confirmado) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[historial-estados] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
+    res.status(500).json({ ok: false, error: err.message || 'Error al retirar el documento' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

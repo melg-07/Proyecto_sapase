@@ -703,7 +703,7 @@ function _renderViewModal(d) {
       ${field2('Estado',   `<span class="badge ${badgeClass(d.estado)}">${d.estado}</span>`)}
       ${field2('Prioridad', prioridadHTML)}
       ${d.historial && d.historial.length ? historialHTML(d.historial) : ''}
-      ${d.historialEstados && d.historialEstados.length ? historialEstadosHTML(d.historialEstados) : ''}
+      ${d.historialEstados && d.historialEstados.length ? historialEstadosHTML(d.historialEstados, d.id) : ''}
       ${d.historialEdiciones && d.historialEdiciones.length ? historialEdicionesHTML(d.historialEdiciones) : ''}
       ${d.reportes && d.reportes.length ? reportesHTML(d.reportes) : ''}
     </div>
@@ -759,13 +759,28 @@ function field2col(label, val) {
   </div>`;
 }
 
-function historialEstadosHTML(historial) {
+function historialEstadosHTML(historial, demandaId) {
+  const puedeGestionarArchivos = currentUser && currentUser.rol === 'Administrador';
   const items = historial.map(h => {
-    const archivoLink = h.archivoRuta
-      ? `<a href="/uploads/${h.archivoRuta}" target="_blank" rel="noopener"
-        style="color:#1565c0; font-size:11px; display:inline-flex; align-items:center; gap:3px; margin-top:4px;">
-           ${h.archivoNombre}
+    const archivo = h.archivoRuta
+      ? `<a href="/uploads/${encodeURIComponent(h.archivoRuta)}" target="_blank" rel="noopener"
+          style="color:#1565c0; font-size:11px; display:inline-flex; align-items:center; gap:3px; margin-top:4px;">
+           ${_escapeFileName(h.archivoNombre || 'Documento')}
          </a>`
+      : `<span style="color:var(--gray); font-size:11px;">${h.archivoNombre ? `Documento retirado: ${_escapeFileName(h.archivoNombre)}` : 'Sin documento adjunto'}</span>`;
+    const archivoControls = puedeGestionarArchivos && h.id
+      ? `<div style="display:inline-flex; gap:6px; margin:4px 0 0 8px;">
+           <input id="historial-archivo-${_escapeFileName(h.id)}" type="file"
+                  accept=".jpg,.jpeg,.png,.gif,.webp,.tif,.tiff,.pdf,.doc,.docx,.xls,.xlsx"
+                  style="display:none"
+                  onchange="replaceHistorialArchivo('${_escapeFileName(demandaId)}','${_escapeFileName(h.id)}',this)">
+           <button type="button" class="btn btn-outline btn-sm"
+                   onclick="document.getElementById('historial-archivo-${_escapeFileName(h.id)}').click()">
+             ${h.archivoRuta ? 'Reemplazar' : 'Subir documento'}
+           </button>
+           ${h.archivoRuta ? `<button type="button" class="btn btn-red btn-sm"
+                   onclick="removeHistorialArchivo('${_escapeFileName(demandaId)}','${_escapeFileName(h.id)}',this)">Retirar</button>` : ''}
+         </div>`
       : '';
     return `
       <div style="background:var(--cream); padding:8px 10px; border-radius:6px; margin-bottom:6px; font-size:12px;">
@@ -777,13 +792,99 @@ function historialEstadosHTML(historial) {
           ${h.cambiadoPor ? `<span style="color:var(--gray); font-size:11px;">por ${h.cambiadoPor}</span>` : ''}
         </div>
         ${h.comentario ? `<div style="margin-top:4px; font-size:11px;">${h.comentario}</div>` : ''}
-        ${archivoLink ? `<div>${archivoLink}</div>` : ''}
+        <div>${archivo}${archivoControls}</div>
       </div>`;
   }).join('');
   return `<div style="grid-column:1/-1;">
     <div style="font-size:10px; font-weight:700; color:var(--guinda); text-transform:uppercase; margin-bottom:6px;">Historial de Cambios de Estado</div>
     ${items}
   </div>`;
+}
+
+function updateHistorialArchivoLocal(demandaId, historialId, archivoNombre, archivoRuta, campo, antes, despues) {
+  const seen = new Set();
+  [...demandas, ..._consultaDemandas].forEach(demanda => {
+    if (seen.has(demanda) || String(demanda.id) !== String(demandaId)) return;
+    seen.add(demanda);
+    const item = (demanda.historialEstados || [])
+      .find(historial => String(historial.id) === String(historialId));
+    if (!item) return;
+    item.archivoNombre = archivoNombre;
+    item.archivoRuta = archivoRuta;
+    demanda.historialEdiciones = demanda.historialEdiciones || [];
+    demanda.historialEdiciones.push({
+      fecha: new Date().toLocaleString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      editadoPor: currentUser.nombre || '',
+      campos: { [campo]: { antes, despues } },
+    });
+  });
+  const actual = demandas.find(demanda => String(demanda.id) === String(demandaId))
+    || _consultaDemandas.find(demanda => String(demanda.id) === String(demandaId));
+  if (actual && String(currentViewId) === String(demandaId)) _renderViewModal(actual);
+}
+
+async function replaceHistorialArchivo(demandaId, historialId, input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (!currentUser || currentUser.rol !== 'Administrador') {
+    input.value = '';
+    showToast('Solo el administrador puede cambiar documentos del historial', 'error');
+    return;
+  }
+
+  input.disabled = true;
+  try {
+    const result = await apiReemplazarArchivoHistorial(demandaId, historialId, file);
+    const previo = [...demandas, ..._consultaDemandas]
+      .find(demanda => String(demanda.id) === String(demandaId))
+      ?.historialEstados?.find(historial => String(historial.id) === String(historialId));
+    updateHistorialArchivoLocal(
+      demandaId,
+      historialId,
+      result.data.archivo_nombre,
+      result.data.archivo_ruta,
+      'Documento de historial reemplazado',
+      previo?.archivoRuta ? (previo.archivoNombre || 'Documento') : 'Sin documento',
+      result.data.archivo_nombre
+    );
+    await viewDemanda(demandaId);
+    showToast(result.warning || 'Documento del historial actualizado', result.warning ? 'error' : 'success');
+  } catch (err) {
+    showToast(err.message || 'Error al reemplazar el documento', 'error');
+  } finally {
+    input.value = '';
+    input.disabled = false;
+  }
+}
+
+async function removeHistorialArchivo(demandaId, historialId, button) {
+  if (!currentUser || currentUser.rol !== 'Administrador') {
+    showToast('Solo el administrador puede retirar documentos del historial', 'error');
+    return;
+  }
+  if (!confirm('¿Retirar este documento? El registro del cambio de estado se conservará.')) return;
+
+  button.disabled = true;
+  try {
+    const previo = [...demandas, ..._consultaDemandas]
+      .find(demanda => String(demanda.id) === String(demandaId))
+      ?.historialEstados?.find(historial => String(historial.id) === String(historialId));
+    const result = await apiRetirarArchivoHistorial(demandaId, historialId);
+    updateHistorialArchivoLocal(
+      demandaId,
+      historialId,
+      previo?.archivoNombre || 'Documento',
+      '',
+      'Documento de historial retirado',
+      previo?.archivoNombre || 'Documento',
+      'Retirado'
+    );
+    await viewDemanda(demandaId);
+    showToast(result.warning || 'Documento retirado; se conservó el historial de estado', result.warning ? 'error' : 'success');
+  } catch (err) {
+    button.disabled = false;
+    showToast(err.message || 'Error al retirar el documento', 'error');
+  }
 }
 
 function reportesHTML(reportes) {

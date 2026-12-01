@@ -60,6 +60,7 @@ function normalizeHistorial(h) {
 function normalizeHistorialEstados(h) {
   if (!h) return [];
   return h.map(item => ({
+    id:            item.id,
     fecha:         item.creado_en
       ? new Date(item.creado_en).toLocaleString('es-MX', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' })
       : '',
