@@ -487,10 +487,27 @@ function renderArchivosTable(list) {
   const isJefeRol        = currentUser && isJefeArea(currentUser.rol);
   const isAreaUser      = isAreaUsuarioRol || isJefeRol;
   const isSubareaUser   = currentUser && isSubareaUsuario(currentUser.rol);
+  const puedeEnviarDesdeEstaSubarea = puedeEnviarDesdeSubarea();
+  const esPendiente = d => {
+    if (!isSubareaUser) return esPendienteEnvio(d);
+    if (puedeEnviarDesdeEstaSubarea
+        && Number(d.subarea_id) !== Number(currentUser.subarea_id)) {
+      return false;
+    }
+    return d.estado === 'Pendiente' || tieneObservacionesPendientes(d);
+  };
+  const pendientesEnvio = list.filter(esPendiente);
+  const enGestion = list.filter(d => !esPendiente(d));
+  const enviadasASubareaIds = new Set(isSubareaUser && puedeEnviarDesdeEstaSubarea
+    ? enGestion
+      .filter(d => d.subarea_id && Number(d.subarea_id) !== Number(currentUser.subarea_id))
+      .map(d => String(d.id))
+    : []);
 
   const rowHtml = d => {
     const puedeCambiarEstado = isJefeRol || (isSubareaUser
-      && Number(d.subarea_id) === Number(currentUser.subarea_id));
+      && ((d.subarea_id && Number(d.subarea_id) === Number(currentUser.subarea_id))
+        || enviadasASubareaIds.has(String(d.id))));
     const puedeEnviarEstaDemanda = isAreaUser || (puedeEnviarDesdeSubarea()
       && Number(d.subarea_id) === Number(currentUser.subarea_id));
     return `
@@ -530,18 +547,6 @@ function renderArchivosTable(list) {
   `;
   };
 
-  const puedeEnviarDesdeEstaSubarea = puedeEnviarDesdeSubarea();
-  const esPendiente = d => {
-    if (!isSubareaUser) return esPendienteEnvio(d);
-    if (puedeEnviarDesdeEstaSubarea
-        && Number(d.subarea_id) !== Number(currentUser.subarea_id)) {
-      return false;
-    }
-    return d.estado === 'Pendiente' || tieneObservacionesPendientes(d);
-  };
-
-  const pendientesEnvio = list.filter(esPendiente);
-  const enGestion       = list.filter(d => !esPendiente(d));
   const dividerHtml = label => `
     <tr class="archivos-group-divider">
       <td colspan="8" style="padding:8px 10px; background:var(--cream); border-top:2px solid var(--guinda-light); border-bottom:2px solid var(--guinda-light); font-size:11px; font-weight:700; color:var(--guinda); text-transform:uppercase; letter-spacing:.3px;">

@@ -1270,7 +1270,7 @@ router.post('/:id/cambiar-estado', noConsulta, (req, res, next) => {
       return res.status(400).json({ ok: false, error: 'Se requiere un archivo adjunto' });
     }
 
-    const [dem] = await db.execute('SELECT estado, area_id, subarea_id, folio FROM demandas WHERE id = ?', [req.params.id]);
+    const [dem] = await db.execute('SELECT id, estado, area_id, subarea_id, folio FROM demandas WHERE id = ?', [req.params.id]);
     if (!dem.length) {
       fs.unlinkSync(req.file.path);
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
@@ -1287,8 +1287,11 @@ router.post('/:id/cambiar-estado', noConsulta, (req, res, next) => {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
     if (subScope && !await demandaAsignadaASubarea(req.params.id, subScope)) {
-      fs.unlinkSync(req.file.path);
-      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+      const perfilEnvio = await getPerfilEnvioSubarea(req);
+      if (!await demandaEnviadaPorSubarea(dem[0], perfilEnvio)) {
+        fs.unlinkSync(req.file.path);
+        return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+      }
     }
 
     // ⬇️ Renombramos el archivo de evidencia con el folio de la peticion
