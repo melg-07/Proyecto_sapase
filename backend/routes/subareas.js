@@ -6,6 +6,7 @@ router.use(authMiddleware);
 router.use(areaUsuarioGuard);
 
 async function jefeDireccionGeneralGuard(req, res, next) {
+  if (req.user?.rol === 'Administrador') return next();
   if (req.user?.rol !== 'jefe_area' || !req.user.area_id) {
     return res.status(403).json({ ok: false, error: 'No tienes permiso para consultar subareas de otras areas' });
   }

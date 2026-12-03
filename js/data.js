@@ -234,7 +234,9 @@ function isDireccionGeneralArea(area) {
 }
 
 function puedeAsignarAreasMultiples(user = currentUser) {
-  if (!user || !isJefeArea(user.rol)) return false;
+  if (!user) return false;
+  if (isFullAdmin(user.rol)) return true;
+  if (!isJefeArea(user.rol)) return false;
   return [
     'DIRECCION GENERAL',
     'DIRECCION DE CONSTRUCCION Y OPERACION HIDRAULICA',
@@ -261,17 +263,18 @@ function puedeEnviarDesdeSubarea(user = currentUser) {
 }
 
 function puedeConsultarTodasLasAreas(user = currentUser) {
-  if (!user || !isJefeArea(user.rol)) return false;
-  return isDireccionGeneralArea(user.area) || isContactCenterArea(user.area);
+  if (!user) return false;
+  return isFullAdmin(user.rol)
+    || (isJefeArea(user.rol) && (isDireccionGeneralArea(user.area) || isContactCenterArea(user.area)));
 }
 
 function puedeAgregarAdjuntosConsultaGlobal(user = currentUser) {
-  return !!user && isJefeArea(user.rol) && isContactCenterArea(user.area);
+  return !!user && (isFullAdmin(user.rol) || (isJefeArea(user.rol) && isContactCenterArea(user.area)));
 }
 
 function puedeEditarConsultaGlobal(user = currentUser) {
-  return !!user && isJefeArea(user.rol)
-    && (isDireccionGeneralArea(user.area) || isContactCenterArea(user.area));
+  return !!user && (isFullAdmin(user.rol)
+    || (isJefeArea(user.rol) && (isDireccionGeneralArea(user.area) || isContactCenterArea(user.area))));
 }
 
 function isAreaUsuario(rol) {

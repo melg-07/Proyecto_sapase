@@ -142,6 +142,8 @@ function renderSidebar(activePage) {
     html += navItem('gestion-subareas', 'Subareas',   activePage);
     html += navItem('observaciones', 'Observaciones', activePage, obsBadgeHTML());
     if (isFullAdmin) {
+      html += navItem('consulta', 'Consulta', activePage);
+      html += navItem('areas-subareas', 'Áreas y Subáreas', activePage);
       html += navSection('Sistema');
       html += navItem('usuarios',      'Usuarios',      activePage);
       html += navItem('configuracion', 'Configuración', activePage);
@@ -197,9 +199,8 @@ function showPage(name) {
   if (isConsulta) {
     if (name !== 'archivos') name = 'archivos';
   } else if (isAdminLvl) {
-    if (!isFullAdmin && ['usuarios', 'configuracion'].includes(name)) name = 'dashboard';
+    if (!isFullAdmin && ['usuarios', 'configuracion', 'consulta', 'areas-subareas'].includes(name)) name = 'dashboard';
     if (['subareas'].includes(name)) name = 'gestion-subareas';
-    if (name === 'areas-subareas') name = 'dashboard';
   } else if (isJefe) {
     const paginasJefe = ['archivos', 'observaciones', 'subareas'];
     if (isDireccionGeneralArea(currentUser.area)) paginasJefe.push('areas-subareas');

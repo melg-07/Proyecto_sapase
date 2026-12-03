@@ -27,6 +27,7 @@ const areasAutorizadasAsignacionMultiple = new Set([
 ]);
 
 async function jefePuedeAsignarAreas(req) {
+  if (req.user?.rol === 'Administrador') return true;
   if (req.user?.rol !== 'jefe_area' || !req.user.area_id) return false;
   const [rows] = await db.execute(
     `SELECT a.nombre
@@ -205,6 +206,7 @@ router.use(areaUsuarioGuard);
 router.use(subareaUsuarioGuard);
 
 async function jefeConsultaGlobalGuard(req, res, next) {
+  if (req.user?.rol === 'Administrador') return next();
   if (req.user?.rol !== 'jefe_area' || !req.user.area_id) {
     return res.status(403).json({ ok: false, error: 'No tienes permiso para consultar todas las áreas' });
   }
@@ -221,6 +223,7 @@ async function jefeConsultaGlobalGuard(req, res, next) {
 }
 
 async function jefeContactCenterAdjuntosGuard(req, res, next) {
+  if (req.user?.rol === 'Administrador') return next();
   if (req.user?.rol !== 'jefe_area' || !req.user.area_id) {
     return res.status(403).json({ ok: false, error: 'No tienes permiso para agregar documentos a una petición existente' });
   }
@@ -236,6 +239,7 @@ async function jefeContactCenterAdjuntosGuard(req, res, next) {
 }
 
 async function jefeContactCenterConsultaEditGuard(req, res, next) {
+  if (req.user?.rol === 'Administrador') return next();
   if (req.user?.rol !== 'jefe_area' || !req.user.area_id) {
     return res.status(403).json({ ok: false, error: 'No tienes permiso para editar peticiones desde Consulta' });
   }
@@ -1328,8 +1332,8 @@ router.post('/:id/cambiar-estado', noConsulta, (req, res, next) => {
 // Reportar un problema / observacion sobre una peticion (usuario de area).
 router.post('/:id/reportar', noConsulta, async (req, res) => {
   try {
-    if (req.user.rol !== 'area_usuario') {
-      return res.status(403).json({ ok: false, error: 'Solo el usuario de area puede reportar una observacion' });
+    if (req.user.rol !== 'area_usuario' && req.user.rol !== 'Administrador') {
+      return res.status(403).json({ ok: false, error: 'Solo usuarios de área y administradores pueden reportar una observación' });
     }
 
     const nota = s(req.body.nota);
@@ -1406,13 +1410,16 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
 
-    let demandaEnAreaDelUsuario = Number(lockedDemand[0].area_id) === Number(req.user.area_id);
+    const esAdmin = req.user.rol === 'Administrador';
+    const areaOrigenId = esAdmin ? Number(lockedDemand[0].area_id) : Number(req.user.area_id);
+    let demandaEnAreaDelUsuario = esAdmin
+      || Number(lockedDemand[0].area_id) === areaOrigenId;
     if (!demandaEnAreaDelUsuario) {
       const [asignacionUsuario] = await connection.execute(
         `SELECT 1 FROM demanda_areas
          WHERE BINARY demanda_id = BINARY ? AND area_id = ?
          LIMIT 1`,
-        [req.params.id, req.user.area_id]
+        [req.params.id, areaOrigenId]
       );
       demandaEnAreaDelUsuario = asignacionUsuario.length > 0;
     }
@@ -1420,7 +1427,7 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
       await connection.rollback();
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
-    if (areaIds.includes(Number(req.user.area_id)) || areaIds.includes(Number(lockedDemand[0].area_id))) {
+    if (areaIds.includes(areaOrigenId) || areaIds.includes(Number(lockedDemand[0].area_id))) {
       await connection.rollback();
       return res.status(400).json({ ok: false, error: 'No selecciones tu propia área ni el área responsable como destino' });
     }
@@ -1491,16 +1498,18 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
 
 router.post('/:id/transferir', noConsulta, async (req, res) => {
   try {
-    if (req.user?.rol !== 'jefe_area' || !req.user?.area_id) {
+    const esAdmin = req.user?.rol === 'Administrador';
+    if (!esAdmin && (req.user?.rol !== 'jefe_area' || !req.user?.area_id)) {
       return res.status(403).json({ ok: false, error: 'Solo el jefe de área de Dirección General puede enviar peticiones a otras áreas' });
     }
-
-    const [areasOrigen] = await db.execute(
-      'SELECT nombre FROM areas WHERE id = ? LIMIT 1',
-      [req.user.area_id]
-    );
-    if (!areasOrigen.length || !isDireccionGeneralAreaName(areasOrigen[0].nombre)) {
-      return res.status(403).json({ ok: false, error: 'Solo el jefe de área de Dirección General puede enviar peticiones a otras áreas' });
+    if (!esAdmin) {
+      const [areasOrigen] = await db.execute(
+        'SELECT nombre FROM areas WHERE id = ? LIMIT 1',
+        [req.user.area_id]
+      );
+      if (!areasOrigen.length || !isDireccionGeneralAreaName(areasOrigen[0].nombre)) {
+        return res.status(403).json({ ok: false, error: 'Solo el jefe de área de Dirección General puede enviar peticiones a otras áreas' });
+      }
     }
 
     const area_destino_id = req.body.area_destino_id;
@@ -1510,14 +1519,14 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'area_destino_id requerido' });
     }
 
-    if (Number(area_destino_id) === Number(req.user.area_id)) {
-      return res.status(400).json({ ok: false, error: 'Selecciona un área distinta a Dirección General' });
-    }
-
     const [dem] = await db.execute('SELECT area_id, estado FROM demandas WHERE id = ?', [req.params.id]);
     if (!dem.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
-    if (Number(dem[0].area_id) !== Number(req.user.area_id)) {
+    const areaOrigenId = Number(dem[0].area_id);
+    if (!esAdmin && areaOrigenId !== Number(req.user.area_id)) {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
+    if (Number(area_destino_id) === areaOrigenId) {
+      return res.status(400).json({ ok: false, error: 'Selecciona un área distinta al área de origen' });
     }
 
     const [areasDestino] = await db.execute(
@@ -1531,7 +1540,7 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
     await db.execute(
       `INSERT INTO transferencias (demanda_id, area_origen_id, area_destino_id, comentario, transferido_por)
        VALUES (?, ?, ?, ?, ?)`,
-      [req.params.id, dem[0].area_id, Number(area_destino_id), comentario, req.user.id]
+      [req.params.id, areaOrigenId, Number(area_destino_id), comentario, req.user.id]
     );
 
     await db.execute(

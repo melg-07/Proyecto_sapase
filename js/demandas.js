@@ -487,6 +487,7 @@ function renderArchivosTable(list) {
   const isJefeRol        = currentUser && isJefeArea(currentUser.rol);
   const isAreaUser      = isAreaUsuarioRol || isJefeRol;
   const isSubareaUser   = currentUser && isSubareaUsuario(currentUser.rol);
+  const isFullAdminUser = currentUser && isFullAdmin(currentUser.rol);
   const puedeEnviarDesdeEstaSubarea = puedeEnviarDesdeSubarea();
   const esPendiente = d => {
     if (!isSubareaUser) return esPendienteEnvio(d);
@@ -505,10 +506,10 @@ function renderArchivosTable(list) {
     : []);
 
   const rowHtml = d => {
-    const puedeCambiarEstado = isJefeRol || (isSubareaUser
+    const puedeCambiarEstado = isFullAdminUser || isJefeRol || (isSubareaUser
       && ((d.subarea_id && Number(d.subarea_id) === Number(currentUser.subarea_id))
         || enviadasASubareaIds.has(String(d.id))));
-    const puedeEnviarEstaDemanda = isAreaUser || (puedeEnviarDesdeSubarea()
+    const puedeEnviarEstaDemanda = isFullAdminUser || isAreaUser || (puedeEnviarDesdeSubarea()
       && Number(d.subarea_id) === Number(currentUser.subarea_id));
     return `
     <tr>
@@ -525,7 +526,7 @@ function renderArchivosTable(list) {
           <option ${d.estado==='En proceso' ?'selected':''}>En proceso</option>
           <option ${d.estado==='Atendida'   ?'selected':''}>Atendida</option>
         </select>` : `<span class="badge ${badgeClass(d.estado)}">${d.estado}</span>`}</td>
-      <td>${isAreaUsuarioRol || isJefeRol ? `
+      <td>${isFullAdminUser || isAreaUsuarioRol || isJefeRol ? `
         <select style="font-size:11px; padding:3px 6px; border:1px solid #ddd; border-radius:4px;"
                 onfocus="this.dataset.prev=this.value"
                 onchange="changePrioridadArea('${d.id}', this.value, this)">
@@ -537,8 +538,8 @@ function renderArchivosTable(list) {
         <div style="display:flex; gap:4px; flex-wrap:wrap;">
           <button class="btn btn-outline btn-sm" onclick="viewDemanda('${d.id}')">Ver</button>
           <button class="btn btn-guinda btn-sm"  onclick="exportSinglePDF('${d.id}')">Imprimir</button>
-          ${isAreaUsuarioRol || isJefeRol ? `<button class="btn btn-blue btn-sm" onclick="openEditDemanda('${d.id}')">Editar</button>` : ''}
-          ${isAreaUsuarioRol ? `<button class="btn btn-outline btn-sm" onclick="openReportarProblema('${d.id}')">Observaciones</button>` : ''}
+          ${isFullAdminUser || isAreaUsuarioRol || isJefeRol ? `<button class="btn btn-blue btn-sm" onclick="openEditDemanda('${d.id}')">Editar</button>` : ''}
+          ${isFullAdminUser || isAreaUsuarioRol ? `<button class="btn btn-outline btn-sm" onclick="openReportarProblema('${d.id}')">Observaciones</button>` : ''}
           ${puedeEnviarEstaDemanda ? `<button class="btn btn-outline btn-sm" onclick="openEnviarSubarea('${d.id}')">Enviar a Subarea</button>` : ''}
           ${isAdmin ? `<button class="btn btn-red btn-sm" onclick="deleteDemanda('${d.id}')">Eliminar</button>` : ''}
         </div>
@@ -647,14 +648,14 @@ async function confirmResolverObservacion() {
 /* ---------- Ver detalle ---------- */
 async function viewDemanda(id, soloLectura = false) {
   currentViewId = id;
-  _viewReadOnly = soloLectura;
+  _viewReadOnly = soloLectura && !(currentUser && isFullAdmin(currentUser.rol));
   const local = demandas.find(x => x.id === id);
-  const consultaLocal = soloLectura ? _consultaDemandas.find(x => String(x.id) === String(id)) : null;
+  const consultaLocal = _viewReadOnly ? _consultaDemandas.find(x => String(x.id) === String(id)) : null;
   if (consultaLocal) _renderViewModal(consultaLocal);
   else if (local) _renderViewModal(local); // mostrar inmediatamente con datos locales
 
   try {
-    const raw = soloLectura ? await apiGetDemandaConsultaGlobal(id) : await apiGetDemanda(id);
+    const raw = _viewReadOnly ? await apiGetDemandaConsultaGlobal(id) : await apiGetDemanda(id);
     const fresh = normalizeDemanda(raw);
     const base = consultaLocal || local || {};
     const d = {
@@ -677,7 +678,8 @@ async function viewDemanda(id, soloLectura = false) {
 }
 
 function _renderViewModal(d) {
-  const canChangePriority = !_viewReadOnly && currentUser && isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area);
+  const canChangePriority = !_viewReadOnly && currentUser
+    && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
   const prioridadHTML = canChangePriority
     ? `<select aria-label="Prioridad" style="width:100%; padding:10px 12px; border:1px solid #d5e0fb; border-radius:8px; background:#eef4ff; color:var(--gray-dark);"
                onchange="changePrioridadView(currentViewId, this)">
@@ -716,7 +718,8 @@ function _renderViewModal(d) {
 
   const btnTransferir = document.getElementById('btn-transferir-demanda');
   if (btnTransferir) {
-    const canTransfer = !_viewReadOnly && currentUser && isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area);
+    const canTransfer = !_viewReadOnly && currentUser
+      && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
     btnTransferir.style.display = canTransfer ? '' : 'none';
   }
   const btnAsignarAreas = document.getElementById('btn-asignar-areas');
@@ -729,8 +732,10 @@ function _renderViewModal(d) {
 }
 
 async function changePrioridadView(id, selectEl) {
-  const canChangePriority = currentUser && isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area);
-  const demanda = demandas.find(item => item.id === id);
+  const canChangePriority = currentUser
+    && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
+  const demanda = demandas.find(item => String(item.id) === String(id))
+    || _consultaDemandas.find(item => String(item.id) === String(id));
   const prioridad = selectEl.value;
   if (!canChangePriority || !demanda || !['Alta', 'Media', 'Baja'].includes(prioridad)) {
     showToast('No se pudo cambiar la prioridad de esta petición', 'error');
@@ -741,6 +746,8 @@ async function changePrioridadView(id, selectEl) {
   try {
     await apiEditarDemanda(id, { prioridad });
     demanda.prioridad = prioridad;
+    const consulta = _consultaDemandas.find(item => String(item.id) === String(id));
+    if (consulta) consulta.prioridad = prioridad;
     filterArchivos();
     if (selectedArea) filterAreaDetail();
     showToast('Prioridad actualizada', 'success');
@@ -1167,7 +1174,8 @@ async function deleteDemanda(id) {
 
 /* ---------- Transferir ---------- */
 function openTransferModal(id) {
-  const canTransfer = currentUser && isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area);
+  const canTransfer = currentUser
+    && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
   if (!canTransfer) {
     showToast('Solo el jefe de área de Dirección General puede enviar peticiones a otras áreas', 'error');
     return;
@@ -1176,6 +1184,14 @@ function openTransferModal(id) {
   closeModal('modal-ver');
   document.getElementById('transfer-comment').value = '';
   populateAreaSelect('transfer-area', true);
+  if (isFullAdmin(currentUser.rol)) {
+    const demanda = demandas.find(item => String(item.id) === String(id))
+      || _consultaDemandas.find(item => String(item.id) === String(id));
+    const select = document.getElementById('transfer-area');
+    Array.from(select.options).forEach(option => {
+      if (demanda && Number(option.value) === Number(demanda.area_id)) option.remove();
+    });
+  }
   document.getElementById('modal-transfer').classList.add('open');
 }
 
@@ -1185,7 +1201,8 @@ async function openAsignarAreasModal(id) {
     return;
   }
 
-  const demanda = demandas.find(item => String(item.id) === String(id));
+  const demanda = demandas.find(item => String(item.id) === String(id))
+    || _consultaDemandas.find(item => String(item.id) === String(id));
   if (!demanda) {
     showToast('No se encontró la petición seleccionada', 'error');
     return;
@@ -1203,7 +1220,7 @@ async function openAsignarAreasModal(id) {
   }
   areas
     .filter(area => area.activa
-      && Number(area.id) !== Number(currentUser.area_id)
+      && Number(area.id) !== Number(isFullAdmin(currentUser.rol) ? demanda.area_id : currentUser.area_id)
       && !yaAsignadas.has(Number(area.id)))
     .forEach(area => {
       const option = document.createElement('option');
@@ -1244,6 +1261,7 @@ async function confirmAsignarAreas() {
     if (consulta) consulta.areasAsignadas = updatedAreas;
 
     filterArchivos();
+    filterConsultaGlobal();
     if (selectedArea) filterAreaDetail();
     if (demanda) _renderViewModal(demanda);
     closeModal('modal-asignar-areas');
@@ -1264,14 +1282,26 @@ async function confirmTransfer() {
   try {
     await apiTransferirDemanda(transferId, area_destino_id, comentario);
 
-    // Actualizar cache local
-    const d = demandas.find(x => x.id === transferId);
-    if (d) {
+    const afectadas = [demandas, _consultaDemandas]
+      .map(lista => lista.find(item => String(item.id) === String(transferId)))
+      .filter(Boolean);
+    afectadas.forEach(d => {
       d.historial = d.historial || [];
       d.historial.push({ fecha: fechaHoy(), area: areaName, comentario, de: d.area });
+      const areaAnteriorId = d.area_id;
+      d.areasAsignadas = [
+        { id: Number(area_destino_id), nombre: areaName, subarea_id: null, subarea: '' },
+        ...(d.areasAsignadas || []).filter(area =>
+          Number(area.id) !== Number(areaAnteriorId)
+          && Number(area.id) !== Number(area_destino_id)),
+      ];
       d.area   = areaName;
-    }
+      d.area_id = Number(area_destino_id);
+      d.subarea_id = null;
+      d.subarea = '';
+    });
     filterArchivos();
+    filterConsultaGlobal();
     renderAreasGrid();
     if (selectedArea) filterAreaDetail();
     updateStats();
@@ -1314,7 +1344,11 @@ async function openEnviarSubarea(id) {
   document.getElementById('modal-enviar-subarea').classList.add('open');
 
   try {
-    const list = await apiGetSubareas(currentUser.area_id);
+    const demanda = demandas.find(item => String(item.id) === String(id))
+      || _consultaDemandas.find(item => String(item.id) === String(id));
+    const areaId = isFullAdmin(currentUser.rol) ? demanda?.area_id : currentUser.area_id;
+    if (!areaId) throw new Error('No se pudo determinar el área de la petición');
+    const list = await apiGetSubareas(areaId);
     let destinos = list;
     if (puedeEnviarDesdeCoordinacion()) {
       destinos = list.filter(s => /^SECTOR [1-5]$/.test(normalizeAreaName(s.nombre))
