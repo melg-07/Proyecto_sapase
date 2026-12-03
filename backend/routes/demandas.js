@@ -190,7 +190,7 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 30 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (/\.(jpg|jpeg|png|gif|webp|tif|tiff|pdf|doc|docx|xls|xlsx)$/i.test(path.extname(file.originalname))) {
       cb(null, true);
