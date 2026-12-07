@@ -425,7 +425,7 @@
       <div class="section-header">
         <div class="section-title">
           <h2>Peticiones con Observaciones</h2>
-          <p>Problemas reportados </p>
+          <p>Observaciones pendientes sobre las peticiones que puedes consultar</p>
         </div>
       </div>
       <div class="card">
@@ -674,15 +674,15 @@
 <div class="modal-overlay" id="modal-resolver-observacion">
   <div class="modal">
     <div class="modal-header">
-      <div class="modal-title">Observación Corregida</div>
+      <div class="modal-title">Contestar observación</div>
       <button class="modal-close" onclick="closeModal('modal-resolver-observacion')">x</button>
     </div>
     <div class="field-group full">
-      <label>Describe la corrección realizada (opcional)</label>
-      <textarea id="ro-nota" rows="4" placeholder="Explica que se hizo para corregir el problema..."></textarea>
+      <label>Escribe tu respuesta (opcional)</label>
+      <textarea id="ro-nota" rows="4" placeholder="Escribe una respuesta o describe la corrección realizada..."></textarea>
     </div>
     <div class="btn-row" style="margin-top:16px;">
-      <button class="btn btn-green btn-sm" onclick="confirmResolverObservacion()">Marcar como Corregida</button>
+      <button class="btn btn-green btn-sm" onclick="confirmResolverObservacion()">Enviar respuesta y marcar corregida</button>
       <button class="btn btn-outline btn-sm" onclick="closeModal('modal-resolver-observacion')">Cancelar</button>
     </div>
   </div>

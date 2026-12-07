@@ -539,7 +539,7 @@ function renderArchivosTable(list) {
           <button class="btn btn-outline btn-sm" onclick="viewDemanda('${d.id}')">Ver</button>
           <button class="btn btn-guinda btn-sm"  onclick="exportSinglePDF('${d.id}')">Imprimir</button>
           ${isFullAdminUser || isAreaUsuarioRol || isJefeRol ? `<button class="btn btn-blue btn-sm" onclick="openEditDemanda('${d.id}')">Editar</button>` : ''}
-          ${isFullAdminUser || isAreaUsuarioRol ? `<button class="btn btn-outline btn-sm" onclick="openReportarProblema('${d.id}')">Observaciones</button>` : ''}
+          <button class="btn btn-outline btn-sm" onclick="openReportarProblema('${d.id}')">Observaciones</button>
           ${puedeEnviarEstaDemanda ? `<button class="btn btn-outline btn-sm" onclick="openEnviarSubarea('${d.id}')">Enviar a Subarea</button>` : ''}
           ${isAdmin ? `<button class="btn btn-red btn-sm" onclick="deleteDemanda('${d.id}')">Eliminar</button>` : ''}
         </div>
@@ -601,8 +601,8 @@ async function renderObservaciones() {
         <td>
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
             <button class="btn btn-outline btn-sm" onclick="viewDemanda('${r.demanda_id}')">Ver</button>
-            <button class="btn btn-blue btn-sm" onclick="openEditDemanda('${r.demanda_id}')">Editar</button>
-            <button class="btn btn-green btn-sm" onclick="openResolverObservacion('${r.id}')">Observación Corregida</button>
+            ${currentUser && (isFullAdmin(currentUser.rol) || isAreaUsuario(currentUser.rol) || isJefeArea(currentUser.rol)) ? `<button class="btn btn-blue btn-sm" onclick="openEditDemanda('${r.demanda_id}')">Editar</button>` : ''}
+            <button class="btn btn-green btn-sm" onclick="openResolverObservacion('${r.id}')">Contestar / Marcar corregida</button>
           </div>
         </td>
       </tr>
@@ -613,7 +613,7 @@ async function renderObservaciones() {
 }
 
 async function refreshReportesPendientes() {
-  if (!currentUser || !(isAdminLevel(currentUser.rol) || isJefeArea(currentUser.rol))) return;
+  if (!currentUser) return;
   try {
     const list = await apiGetReportes();
     _reportesPendientes = list.length;
@@ -638,8 +638,8 @@ async function confirmResolverObservacion() {
   try {
     await apiResolverReporte(resolverObservacionId, nota);
     closeModal('modal-resolver-observacion');
-    showToast('Observación marcada como corregida', 'success');
-    renderObservaciones();
+    showToast('Respuesta enviada y observación marcada como corregida', 'success');
+    await Promise.all([renderObservaciones(), refreshReportesPendientes()]);
   } catch (err) {
     showToast(err.message || 'Error al marcar la observación como corregida', 'error');
   }
@@ -1328,7 +1328,8 @@ async function confirmReportarProblema() {
   try {
     await apiReportarProblema(reportarProblemaId, nota);
     closeModal('modal-reportar-problema');
-    showToast('Observacion reportada', 'success');
+    showToast('Observación reportada', 'success');
+    await refreshReportesPendientes();
   } catch (err) {
     showToast(err.message || 'Error al reportar la observación', 'error');
   }

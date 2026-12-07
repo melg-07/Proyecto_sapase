@@ -76,6 +76,19 @@ async function demandaAsignadaASubarea(demandaId, subareaId) {
   return rows.length > 0;
 }
 
+async function demandaVisibleParaUsuario(req, demanda, perfilEnvio) {
+  const scope = scopeArea(req);
+  if (scope && !await demandaDisponibleEnArea(demanda.id, scope)) return false;
+
+  const subScope = scopeSubarea(req);
+  if (subScope && !await demandaAsignadaASubarea(demanda.id, subScope)) {
+    const perfil = perfilEnvio === undefined ? await getPerfilEnvioSubarea(req) : perfilEnvio;
+    if (!await demandaEnviadaPorSubarea(demanda, perfil)) return false;
+  }
+
+  return true;
+}
+
 function aplicarContextoSubarea(demanda, req) {
   const areaId = scopeArea(req);
   const subareaId = scopeSubarea(req);
@@ -584,13 +597,9 @@ router.get('/:id', (req, res) => obtenerDemanda(req, res));
 // Peticiones con observaciones 
 router.get('/reportes/lista', async (req, res) => {
   try {
-    if (!['Administrador', 'Subadmin', 'jefe_area'].includes(req.user.rol)) {
-      return res.status(403).json({ ok: false, error: 'No tienes permiso para ver las observaciones' });
-    }
-
     let sql = `
       SELECT r.id, r.demanda_id, r.nota, r.creado_en,
-             d.folio, d.remitente, d.asunto, d.estado, d.area_id,
+             d.folio, d.remitente, d.asunto, d.estado, d.area_id, d.subarea_id,
              a.nombre AS area, u.nombre AS reportado_por
       FROM reportes_problema r
       JOIN demandas d      ON BINARY r.demanda_id = BINARY d.id
@@ -614,23 +623,35 @@ router.get('/reportes/lista', async (req, res) => {
     sql += ' ORDER BY r.creado_en DESC';
 
     const [rows] = await db.execute(sql, params);
-    res.json({ ok: true, data: rows });
+    const perfilEnvio = scopeSubarea(req) ? await getPerfilEnvioSubarea(req) : null;
+    const visiblePorDemanda = new Map();
+    const visibles = await Promise.all(rows.map(async reporte => {
+      const demandaId = String(reporte.demanda_id);
+      if (!visiblePorDemanda.has(demandaId)) {
+        visiblePorDemanda.set(
+          demandaId,
+          demandaVisibleParaUsuario(req, {
+            id: reporte.demanda_id,
+            area_id: reporte.area_id,
+            subarea_id: reporte.subarea_id,
+          }, perfilEnvio)
+        );
+      }
+      return await visiblePorDemanda.get(demandaId) ? reporte : null;
+    }));
+    res.json({ ok: true, data: visibles.filter(Boolean) });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
 
 // Marcar una observacion como corregida
-router.put('/reportes/:reporteId/resolver', noConsulta, async (req, res) => {
+router.put('/reportes/:reporteId/resolver', async (req, res) => {
   try {
-    if (!['Administrador', 'Subadmin', 'jefe_area'].includes(req.user.rol)) {
-      return res.status(403).json({ ok: false, error: 'No tienes permiso para esta accion' });
-    }
-
     const nota = s(req.body.nota);
 
     const [rep] = await db.execute(
-      `SELECT r.id, r.demanda_id, d.area_id
+      `SELECT r.id, r.demanda_id, d.area_id, d.subarea_id
        FROM reportes_problema r
        JOIN demandas d ON BINARY r.demanda_id = BINARY d.id
        WHERE r.id = ?`,
@@ -638,8 +659,12 @@ router.put('/reportes/:reporteId/resolver', noConsulta, async (req, res) => {
     );
     if (!rep.length) return res.status(404).json({ ok: false, error: 'Observacion no encontrada' });
 
-    const scope = scopeArea(req);
-    if (scope && !await demandaDisponibleEnArea(rep[0].demanda_id, scope)) {
+    const perfilEnvio = scopeSubarea(req) ? await getPerfilEnvioSubarea(req) : null;
+    if (!await demandaVisibleParaUsuario(req, {
+      id: rep[0].demanda_id,
+      area_id: rep[0].area_id,
+      subarea_id: rep[0].subarea_id,
+    }, perfilEnvio)) {
       return res.status(404).json({ ok: false, error: 'Observacion no encontrada' });
     }
 
@@ -1329,26 +1354,23 @@ router.post('/:id/cambiar-estado', noConsulta, (req, res, next) => {
   }
 });
 
-// Reportar un problema / observacion sobre una peticion (usuario de area).
-router.post('/:id/reportar', noConsulta, async (req, res) => {
+// Reportar un problema / observacion sobre una peticion.
+router.post('/:id/reportar', async (req, res) => {
   try {
-    if (req.user.rol !== 'area_usuario' && req.user.rol !== 'Administrador') {
-      return res.status(403).json({ ok: false, error: 'Solo usuarios de área y administradores pueden reportar una observación' });
-    }
-
     const nota = s(req.body.nota);
     if (!nota) {
       return res.status(400).json({ ok: false, error: 'Escribe una nota describiendo el problema' });
     }
 
-    const [dem] = await db.execute('SELECT area_id FROM demandas WHERE id = ?', [req.params.id]);
+    const [dem] = await db.execute('SELECT id, area_id, subarea_id FROM demandas WHERE id = ?', [req.params.id]);
     if (!dem.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
 
-    const scope = scopeArea(req);
-    if (scope && !await demandaDisponibleEnArea(req.params.id, scope)) {
+    const perfilEnvio = scopeSubarea(req) ? await getPerfilEnvioSubarea(req) : null;
+    if (!await demandaVisibleParaUsuario(req, dem[0], perfilEnvio)) {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
 
+    const scope = scopeArea(req);
     await db.execute(
       `INSERT INTO reportes_problema (demanda_id, area_id, usuario_id, nota) VALUES (?, ?, ?, ?)`,
       [req.params.id, scope || dem[0].area_id, req.user.id, nota]

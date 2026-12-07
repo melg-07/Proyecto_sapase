@@ -151,6 +151,7 @@ function renderSidebar(activePage) {
   } else if (isConsulta) {
     html += navSection('Gestión');
     html += navItem('archivos', 'Archivos', activePage);
+    html += navItem('observaciones', 'Observaciones', activePage, obsBadgeHTML());
   } else if (isJefe) {
     html += navSection('Gestión');
     html += navItem('archivos',      'Archivos',      activePage);
@@ -163,10 +164,12 @@ function renderSidebar(activePage) {
   } else if (isAreaUser) {
     html += navSection('Gestión');
     html += navItem('archivos', 'Archivos', activePage);
+    html += navItem('observaciones', 'Observaciones', activePage, obsBadgeHTML());
   } else {
     html += navSection('Gestión');
     html += navItem('formulario', 'Nueva Petición', activePage);
     html += navItem('archivos',   'Archivos',      activePage);
+    html += navItem('observaciones', 'Observaciones', activePage, obsBadgeHTML());
   }
 
   document.getElementById('sidebar-content').innerHTML = html;
@@ -197,7 +200,7 @@ function showPage(name) {
   const isAreaUser  = currentUser && (isAreaUsuario(currentUser.rol) || isSubareaUsuario(currentUser.rol) || isJefe);
 
   if (isConsulta) {
-    if (name !== 'archivos') name = 'archivos';
+    if (!['archivos', 'observaciones'].includes(name)) name = 'archivos';
   } else if (isAdminLvl) {
     if (!isFullAdmin && ['usuarios', 'configuracion', 'consulta', 'areas-subareas'].includes(name)) name = 'dashboard';
     if (['subareas'].includes(name)) name = 'gestion-subareas';
@@ -207,8 +210,8 @@ function showPage(name) {
     if (puedeConsultaGlobal) paginasJefe.push('consulta');
     if (!paginasJefe.includes(name)) name = 'archivos';
   } else if (isAreaUser) {
-    if (name !== 'archivos') name = 'archivos';
-  } else if (!['formulario', 'archivos'].includes(name)) {
+    if (!['archivos', 'observaciones'].includes(name)) name = 'archivos';
+  } else if (!['formulario', 'archivos', 'observaciones'].includes(name)) {
     name = 'formulario';
   }
 
