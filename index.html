@@ -819,16 +819,17 @@
   </div>
 </div>
 
-<!-- Enviar a Subarea -->
+<!-- Enviar a varias subareas -->
 <div class="modal-overlay" id="modal-enviar-subarea">
   <div class="modal">
     <div class="modal-header">
-      <div class="modal-title">Enviar a Subarea</div>
+      <div class="modal-title">Enviar a varias subareas</div>
       <button class="modal-close" onclick="closeModal('modal-enviar-subarea')">x</button>
     </div>
     <div class="field-group">
-      <label>Subarea Destino</label>
-      <select id="es-subarea"></select>
+      <label for="es-subarea">Subareas destino</label>
+      <select id="es-subarea" multiple size="8" style="min-height:180px;"></select>
+      <small>Mantén Ctrl para elegir varias subareas de esta área.</small>
     </div>
     <div class="btn-row">
       <button class="btn btn-guinda" onclick="confirmEnviarSubarea()">Enviar</button>

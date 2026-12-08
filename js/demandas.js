@@ -1254,6 +1254,7 @@ async function confirmAsignarAreas() {
       nombre: area.nombre || '',
       subarea_id: area.subarea_id || null,
       subarea: area.subarea || '',
+      subareas: Array.isArray(area.subareas) ? area.subareas : [],
     }));
     const demanda = demandas.find(item => String(item.id) === String(transferId));
     if (demanda) demanda.areasAsignadas = updatedAreas;
@@ -1343,12 +1344,14 @@ async function openEnviarSubarea(id) {
   const sel = document.getElementById('es-subarea');
   sel.innerHTML = '<option value="">Cargando...</option>';
   document.getElementById('modal-enviar-subarea').classList.add('open');
-
+//
   try {
     const demanda = demandas.find(item => String(item.id) === String(id))
       || _consultaDemandas.find(item => String(item.id) === String(id));
     const areaId = isFullAdmin(currentUser.rol) ? demanda?.area_id : currentUser.area_id;
     if (!areaId) throw new Error('No se pudo determinar el área de la petición');
+    const areaAsignada = (demanda?.areasAsignadas || [])
+      .find(area => Number(area.id) === Number(areaId));
     const list = await apiGetSubareas(areaId);
     let destinos = list;
     if (puedeEnviarDesdeCoordinacion()) {
@@ -1364,7 +1367,12 @@ async function openEnviarSubarea(id) {
       destinos = list.filter(s => destinosPermitidos.has(normalizeAreaName(s.nombre)));
     }
     sel._subareas = destinos;
-    sel.innerHTML = destinos.map(s => `<option value="${s.id}">${s.nombre}</option>`).join('')
+    const seleccionadas = new Set((areaAsignada?.subareas || [])
+      .map(subarea => Number(subarea.id)));
+    if (areaAsignada?.subarea_id) seleccionadas.add(Number(areaAsignada.subarea_id));
+    sel.innerHTML = destinos.map(s =>
+      `<option value="${s.id}"${seleccionadas.has(Number(s.id)) ? ' selected' : ''}>${s.nombre}</option>`
+    ).join('')
       || '<option value="">Sin subareas</option>';
   } catch (err) {
     sel.innerHTML = '<option value="">Error al cargar</option>';
@@ -1374,19 +1382,25 @@ async function openEnviarSubarea(id) {
 
 async function confirmEnviarSubarea() {
   const sel        = document.getElementById('es-subarea');
-  const subarea_id = sel.value;
-  if (!subarea_id) { showToast('Seleccione una subarea', 'error'); return; }
-
-  const subareaObj = (sel._subareas || []).find(s => String(s.id) === String(subarea_id));
+  const subareaIds = Array.from(sel.selectedOptions)
+    .map(option => Number(option.value))
+    .filter(id => Number.isSafeInteger(id) && id > 0);
+  if (!subareaIds.length) { showToast('Seleccione al menos una subarea', 'error'); return; }
+  const subareaNames = (sel._subareas || [])
+    .filter(subarea => subareaIds.includes(Number(subarea.id)))
+    .map(subarea => subarea.nombre);
 
   try {
-    const updated = await apiEnviarSubarea(enviarSubareaId, subarea_id);
+    const updated = await apiEnviarSubarea(enviarSubareaId, subareaIds);
     const norm    = normalizeDemanda(updated);
     const idx     = demandas.findIndex(x => x.id === enviarSubareaId);
     if (idx >= 0) demandas[idx] = norm;
+    const consultaIdx = _consultaDemandas.findIndex(x => x.id === enviarSubareaId);
+    if (consultaIdx >= 0) _consultaDemandas[consultaIdx] = norm;
     filterArchivos();
+    filterConsultaGlobal();
     closeModal('modal-enviar-subarea');
-    showToast('Enviado a subarea: ' + (subareaObj ? subareaObj.nombre : ''), 'success');
+    showToast('Enviado a subareas: ' + subareaNames.join(', '), 'success');
   } catch (err) {
     showToast(err.message || 'Error al enviar a subarea', 'error');
   }

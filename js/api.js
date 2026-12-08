@@ -354,10 +354,10 @@ async function apiGetAreasAsignables() {
   return res.data;
 }
 
-async function apiEnviarSubarea(id, subarea_id) {
+async function apiEnviarSubarea(id, subarea_ids) {
   const res = await apiFetch('/demandas/' + id + '/enviar-subarea', {
     method: 'POST',
-    body: JSON.stringify({ subarea_id }),
+    body: JSON.stringify({ subarea_ids }),
   });
   return res.data;
 }

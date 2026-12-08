@@ -1,4 +1,5 @@
 require('dotenv').config();
+const db      = require('./db');
 const express = require('express');
 const cors    = require('cors');
 const path    = require('path');
@@ -66,14 +67,26 @@ app.use((err, req, res, _next) => {
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
 
-app.listen(PORT, HOST, () => {
-  const { networkInterfaces } = require('os');
-  const nets = networkInterfaces();
+db.initialization
+  .then(() => {
+    app.listen(PORT, HOST, () => {
+      const { networkInterfaces } = require('os');
+      const nets = networkInterfaces();
 
-  log('INFO', `SAPASE iniciado en puerto ${PORT}`);
-  log('INFO', `Local: http://localhost:${PORT}`);
-  log('INFO', `Accesible desde red: http://0.0.0.0:${PORT}`);
-  Object.values(nets).flat()
-    .filter(n => n.family === 'IPv4' && !n.internal)
-    .forEach(n => log('INFO', `LAN:   http://${n.address}:${PORT}`));
-});
+      log('INFO', `SAPASE iniciado en puerto ${PORT}`);
+      log('INFO', `Local: http://localhost:${PORT}`);
+      log('INFO', `Accesible desde red: http://0.0.0.0:${PORT}`);
+      Object.values(nets).flat()
+        .filter(n => n.family === 'IPv4' && !n.internal)
+        .forEach(n => log('INFO', `LAN:   http://${n.address}:${PORT}`));
+    });
+  })
+  .catch(async err => {
+    log('ERROR', `No se pudo preparar la base de datos: ${err.message}`);
+    try {
+      await db.end();
+    } catch (closeErr) {
+      log('ERROR', `No se pudo cerrar el pool de MySQL: ${closeErr.message}`);
+    }
+    process.exit(1);
+  });

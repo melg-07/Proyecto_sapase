@@ -147,6 +147,33 @@ SET @sql = IF(@col_exists = 0,
   'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- Una demanda puede enviarse a varias subareas dentro de cada area.
+CREATE TABLE IF NOT EXISTS demanda_area_subareas (
+  demanda_id   VARCHAR(20) NOT NULL,
+  area_id      INT UNSIGNED NOT NULL,
+  subarea_id   INT UNSIGNED NOT NULL,
+  asignado_por INT UNSIGNED,
+  asignado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (demanda_id, area_id, subarea_id),
+  KEY idx_demanda_area_subareas_subarea (subarea_id),
+  FOREIGN KEY (area_id) REFERENCES areas(id) ON DELETE CASCADE,
+  FOREIGN KEY (subarea_id) REFERENCES subareas(id) ON DELETE CASCADE,
+  FOREIGN KEY (asignado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Migra las subareas que ya estaban asignadas con el modelo anterior.
+INSERT IGNORE INTO demanda_area_subareas (demanda_id, area_id, subarea_id, asignado_por)
+SELECT d.id, d.area_id, d.subarea_id, NULL
+FROM demandas d
+JOIN subareas sa ON sa.id = d.subarea_id AND sa.area_id = d.area_id
+WHERE d.subarea_id IS NOT NULL;
+
+INSERT IGNORE INTO demanda_area_subareas (demanda_id, area_id, subarea_id, asignado_por)
+SELECT da.demanda_id, da.area_id, da.subarea_id, da.asignado_por
+FROM demanda_areas da
+JOIN subareas sa ON sa.id = da.subarea_id AND sa.area_id = da.area_id
+WHERE da.subarea_id IS NOT NULL;
+
 -- ------------------------------------------------------------
 -- SESIONES (tokens JWT guardados para blacklist/logout)
 -- ------------------------------------------------------------

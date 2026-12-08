@@ -14,17 +14,21 @@ const pool = mysql.createPool({
   timezone:           '-06:00', // Ciudad de Mexico
 });
 
-// Prueba de conexion al arrancar (no detiene el proceso si falla)
-pool.getConnection()
+// Prepara el esquema antes de que el servidor acepte peticiones.
+pool.initialization = pool.getConnection()
   .then(async conn => {
     console.log('✔  MySQL conectado');
     conn.release();
     await ensureRolEnumSubadmin();
     await ensureDemandasSupportTables();
     await ensureDemandaAreasTable();
+    await ensureDemandaAreaSubareasTable();
     await ensureObservacionesSchema();
   })
-  .catch(err => { console.error('✖  MySQL:', err.message); });
+  .catch(err => {
+    console.error('✖  No se pudo inicializar MySQL:', err.message);
+    throw err;
+  });
 
 // Asegura que el ENUM de usuarios.rol tenga todos los roles vigentes (idempotente)
 async function ensureRolEnumSubadmin() {
@@ -118,6 +122,42 @@ async function ensureDemandaAreasTable() {
     }
   } catch (err) {
     console.error('⚠  No se pudo crear la tabla demanda_areas:', err.message);
+  }
+}
+
+async function ensureDemandaAreaSubareasTable() {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS demanda_area_subareas (
+        demanda_id   VARCHAR(20) NOT NULL,
+        area_id      INT UNSIGNED NOT NULL,
+        subarea_id   INT UNSIGNED NOT NULL,
+        asignado_por INT UNSIGNED,
+        asignado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (demanda_id, area_id, subarea_id),
+        KEY idx_demanda_area_subareas_subarea (subarea_id),
+        FOREIGN KEY (area_id) REFERENCES areas(id) ON DELETE CASCADE,
+        FOREIGN KEY (subarea_id) REFERENCES subareas(id) ON DELETE CASCADE,
+        FOREIGN KEY (asignado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+      ) ENGINE=InnoDB
+    `);
+    await pool.execute(`
+      INSERT IGNORE INTO demanda_area_subareas (demanda_id, area_id, subarea_id, asignado_por)
+      SELECT d.id, d.area_id, d.subarea_id, NULL
+      FROM demandas d
+      JOIN subareas sa ON sa.id = d.subarea_id AND sa.area_id = d.area_id
+      WHERE d.subarea_id IS NOT NULL
+    `);
+    await pool.execute(`
+      INSERT IGNORE INTO demanda_area_subareas (demanda_id, area_id, subarea_id, asignado_por)
+      SELECT da.demanda_id, da.area_id, da.subarea_id, da.asignado_por
+      FROM demanda_areas da
+      JOIN subareas sa ON sa.id = da.subarea_id AND sa.area_id = da.area_id
+      WHERE da.subarea_id IS NOT NULL
+    `);
+  } catch (err) {
+    console.error('⚠  No se pudo crear o migrar demanda_area_subareas:', err.message);
+    throw err;
   }
 }
 

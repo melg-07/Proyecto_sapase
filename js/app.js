@@ -224,7 +224,9 @@ async function renderSubareasPanel() {
   try {
     const subareas = await apiGetSubareas(currentUser.area_id);
     tbody.innerHTML = subareas.map(s => {
-      const lista      = demandas.filter(d => Number(d.subarea_id) === Number(s.id));
+      const lista      = demandas.filter(d => Number(d.subarea_id) === Number(s.id)
+        || (d.areasAsignadas || []).some(area =>
+          (area.subareas || []).some(subarea => Number(subarea.id) === Number(s.id))));
       const total      = lista.length;
       const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
       const enProceso  = lista.filter(d => d.estado === 'En proceso').length;
@@ -342,7 +344,8 @@ function renderAreasSubareasRows() {
       subareasRows = _areasSubareasSelectedSubareas.map(subarea => {
         const subareaDemandas = _consultaDemandas.filter(d =>
           Number(d.subarea_id) === Number(subarea.id)
-          || (d.areasAsignadas || []).some(assigned => Number(assigned.subarea_id) === Number(subarea.id))
+          || (d.areasAsignadas || []).some(assigned =>
+            (assigned.subareas || []).some(item => Number(item.id) === Number(subarea.id)))
         );
         const subareaPendientes = subareaDemandas.filter(d => d.estado === 'Pendiente').length;
         const subareaEnProceso = subareaDemandas.filter(d => d.estado === 'En proceso').length;

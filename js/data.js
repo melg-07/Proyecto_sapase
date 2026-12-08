@@ -139,6 +139,10 @@ function normalizeDemanda(d) {
         nombre: area.nombre || '',
         subarea_id: area.subarea_id || null,
         subarea: area.subarea || '',
+        subareas: Array.isArray(area.subareas) ? area.subareas.map(subarea => ({
+          id: subarea.id,
+          nombre: subarea.nombre || '',
+        })) : [],
       }))
       : [],
     tipo_peticion: d.tipo_peticion || d.tipo_peticion_actual || '',
@@ -189,8 +193,12 @@ function demandaPerteneceArea(demanda, areaNombre) {
 }
 
 function formatoAreasAsignadas(demanda) {
-  const areas = (demanda.areasAsignadas || []).map(area =>
-    area.subarea ? `${area.nombre} (${area.subarea})` : area.nombre);
+  const areas = (demanda.areasAsignadas || []).map(area => {
+    const subareas = area.subareas?.length
+      ? area.subareas.map(subarea => subarea.nombre).join(', ')
+      : area.subarea;
+    return subareas ? `${area.nombre} (${subareas})` : area.nombre;
+  });
   return areas.join(', ') || demanda.area;
 }
 

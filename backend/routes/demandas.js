@@ -61,17 +61,10 @@ async function demandaDisponibleEnArea(demandaId, areaId) {
 async function demandaAsignadaASubarea(demandaId, subareaId) {
   const [rows] = await db.execute(
     `SELECT 1
-     FROM demandas d
-     WHERE BINARY d.id = BINARY ?
-       AND (
-         d.subarea_id = ?
-         OR EXISTS (
-           SELECT 1 FROM demanda_areas da
-           WHERE BINARY da.demanda_id = BINARY d.id AND da.subarea_id = ?
-         )
-       )
+     FROM demanda_area_subareas das
+     WHERE BINARY das.demanda_id = BINARY ? AND das.subarea_id = ?
      LIMIT 1`,
-    [demandaId, subareaId, subareaId]
+    [demandaId, subareaId]
   );
   return rows.length > 0;
 }
@@ -94,15 +87,20 @@ function aplicarContextoSubarea(demanda, req) {
   const subareaId = scopeSubarea(req);
   if (!areaId && !subareaId) return demanda;
 
-  const asignacion = demanda.areas_asignadas?.find(area =>
-    (areaId && Number(area.id) === Number(areaId))
-    || (subareaId && Number(area.subarea_id) === Number(subareaId)));
+  const areas = demanda.areas_asignadas || [];
+  const asignacion = areaId
+    ? areas.find(area => Number(area.id) === Number(areaId))
+    : areas.find(area => (area.subareas || []).some(subarea =>
+      Number(subarea.id) === Number(subareaId)));
   if (!asignacion) return demanda;
 
+  const subarea = (asignacion.subareas || []).find(item =>
+    subareaId && Number(item.id) === Number(subareaId))
+    || (subareaId ? null : asignacion.subareas?.[0]);
   return {
     ...demanda,
-    subarea_id: asignacion.subarea_id || null,
-    subarea: asignacion.subarea || '',
+    subarea_id: subarea?.id || null,
+    subarea: subarea?.nombre || '',
   };
 }
 
@@ -157,16 +155,16 @@ function condicionDestinoPermitido(alias, perfil) {
 
 async function demandaEnviadaPorSubarea(demanda, perfil) {
   if (!perfil
-      || Number(demanda.area_id) !== Number(perfil.area_id)
-      || !demanda.subarea_id) {
+      || Number(demanda.area_id) !== Number(perfil.area_id)) {
     return false;
   }
 
   const [rows] = await db.execute(
     `SELECT 1
-     FROM subareas destino
-     WHERE destino.id = ?
-       AND destino.area_id = ?
+     FROM demanda_area_subareas das
+     JOIN subareas destino ON destino.id = das.subarea_id
+     WHERE BINARY das.demanda_id = BINARY ?
+       AND das.area_id = ?
        AND ${condicionDestinoPermitido('destino', perfil)}
        AND EXISTS (
          SELECT 1
@@ -179,7 +177,7 @@ async function demandaEnviadaPorSubarea(demanda, perfil) {
        )
      LIMIT 1`,
     [
-      demanda.subarea_id, perfil.area_id, ...perfil.destinosSQL,
+      demanda.id, perfil.area_id, ...perfil.destinosSQL,
       demanda.id, perfil.subarea_id, '%"Subarea":%',
     ]
   );
@@ -408,21 +406,42 @@ async function loadDemandaDetails(id) {
     [id]
   );
 
-  const [areasAsignadas] = await db.execute(
-    `SELECT a.id, a.nombre, d.subarea_id, sa.nombre AS subarea
-     FROM demandas d
-     JOIN areas a ON a.id = d.area_id
-     LEFT JOIN subareas sa ON sa.id = d.subarea_id
-     WHERE d.id = ?
-     UNION
-     SELECT a.id, a.nombre, da.subarea_id, sa.nombre AS subarea
-     FROM demanda_areas da
-     JOIN areas a ON a.id = da.area_id
-     LEFT JOIN subareas sa ON sa.id = da.subarea_id
-     WHERE BINARY da.demanda_id = BINARY ?
-     ORDER BY nombre ASC`,
-    [id, id]
+  const [areaRows] = await db.execute(
+    `SELECT asignadas.area_id AS id, a.nombre, das.subarea_id, sa.nombre AS subarea
+     FROM (
+       SELECT area_id FROM demandas WHERE BINARY id = BINARY ?
+       UNION
+       SELECT area_id FROM demanda_areas WHERE BINARY demanda_id = BINARY ?
+     ) asignadas
+     JOIN areas a ON a.id = asignadas.area_id
+     LEFT JOIN demanda_area_subareas das
+       ON BINARY das.demanda_id = BINARY ? AND das.area_id = asignadas.area_id
+     LEFT JOIN subareas sa ON sa.id = das.subarea_id AND sa.area_id = asignadas.area_id
+     ORDER BY a.nombre ASC, sa.nombre ASC`,
+    [id, id, id]
   );
+  const areasPorId = new Map();
+  for (const row of areaRows) {
+    let area = areasPorId.get(Number(row.id));
+    if (!area) {
+      area = {
+        id: row.id,
+        nombre: row.nombre,
+        subarea_id: null,
+        subarea: '',
+        subareas: [],
+      };
+      areasPorId.set(Number(row.id), area);
+    }
+    if (row.subarea_id != null) {
+      area.subareas.push({ id: row.subarea_id, nombre: row.subarea || '' });
+    }
+  }
+  const areasAsignadas = [...areasPorId.values()].map(area => ({
+    ...area,
+    subarea_id: area.subareas[0]?.id || null,
+    subarea: area.subareas.map(subarea => subarea.nombre).join(', '),
+  }));
 
   return {
     historial: hist,
@@ -460,17 +479,18 @@ async function listarDemandas(req, res, consultaGlobal = false) {
     }
     if (subScope && perfilEnvio) {
       sql += ` AND (
-        v.subarea_id = ?
-        OR EXISTS (
-          SELECT 1 FROM demanda_areas da
-          WHERE BINARY da.demanda_id = BINARY v.id AND da.subarea_id = ?
+        EXISTS (
+          SELECT 1 FROM demanda_area_subareas das
+          WHERE BINARY das.demanda_id = BINARY v.id AND das.subarea_id = ?
         )
         OR (
           v.area_id = ?
           AND EXISTS (
             SELECT 1
             FROM subareas destino
-            WHERE destino.id = v.subarea_id
+            JOIN demanda_area_subareas das
+              ON das.subarea_id = destino.id AND das.area_id = destino.area_id
+            WHERE BINARY das.demanda_id = BINARY v.id
               AND destino.area_id = ?
               AND ${condicionDestinoPermitido('destino', perfilEnvio)}
           )
@@ -486,18 +506,17 @@ async function listarDemandas(req, res, consultaGlobal = false) {
         )
       )`;
       params.push(
-        subScope, subScope, perfilEnvio.area_id, perfilEnvio.area_id, ...perfilEnvio.destinosSQL,
+        subScope, perfilEnvio.area_id, perfilEnvio.area_id, ...perfilEnvio.destinosSQL,
         perfilEnvio.subarea_id, '%"Subarea":%',
       );
     } else if (subScope) {
       sql += ` AND (
-        v.subarea_id = ?
-        OR EXISTS (
-          SELECT 1 FROM demanda_areas da
-          WHERE BINARY da.demanda_id = BINARY v.id AND da.subarea_id = ?
+        EXISTS (
+          SELECT 1 FROM demanda_area_subareas das
+          WHERE BINARY das.demanda_id = BINARY v.id AND das.subarea_id = ?
         )
       )`;
-      params.push(subScope, subScope);
+      params.push(subScope);
     }
     if (area) {
       sql += ` AND (
@@ -1266,12 +1285,32 @@ router.put('/:id', (req, res, next) => {
 
 // Eliminar
 router.delete('/:id', adminOSubadmin, async (req, res) => {
+  let connection;
   try {
-    const [result] = await db.execute('DELETE FROM demandas WHERE id = ?', [req.params.id]);
-    if (result.affectedRows === 0) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    await connection.execute(
+      'DELETE FROM demanda_area_subareas WHERE BINARY demanda_id = BINARY ?',
+      [req.params.id]
+    );
+    const [result] = await connection.execute('DELETE FROM demandas WHERE id = ?', [req.params.id]);
+    if (result.affectedRows === 0) {
+      await connection.rollback();
+      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
+    await connection.commit();
     res.json({ ok: true });
   } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[eliminar-demanda] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
     res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -1487,22 +1526,9 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
       );
     }
 
-    const [areasAsignadas] = await connection.execute(
-      `SELECT a.id, a.nombre, d.subarea_id, sa.nombre AS subarea
-       FROM demandas d
-       JOIN areas a ON a.id = d.area_id
-       LEFT JOIN subareas sa ON sa.id = d.subarea_id
-       WHERE d.id = ?
-       UNION
-       SELECT a.id, a.nombre, da.subarea_id, sa.nombre AS subarea
-       FROM demanda_areas da
-       JOIN areas a ON a.id = da.area_id
-       LEFT JOIN subareas sa ON sa.id = da.subarea_id
-       WHERE BINARY da.demanda_id = BINARY ?
-       ORDER BY nombre ASC`,
-      [req.params.id, req.params.id]
-    );
     await connection.commit();
+    const details = await loadDemandaDetails(req.params.id);
+    const areasAsignadas = details.areas_asignadas;
     res.json({ ok: true, data: { areas_asignadas: areasAsignadas } });
   } catch (err) {
     if (connection) {
@@ -1569,6 +1595,13 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
       "UPDATE demandas SET area_id = ?, subarea_id = NULL, estado = ? WHERE id = ?",
       [Number(area_destino_id), dem[0].estado, req.params.id]
     );
+    await db.execute(
+      `DELETE das FROM demanda_area_subareas das
+       LEFT JOIN demanda_areas da
+         ON BINARY da.demanda_id = BINARY das.demanda_id AND da.area_id = das.area_id
+       WHERE BINARY das.demanda_id = BINARY ? AND das.area_id = ? AND da.area_id IS NULL`,
+      [req.params.id, areaOrigenId]
+    );
 
     res.json({ ok: true });
   } catch (err) {
@@ -1576,8 +1609,9 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
   }
 });
 
-// Enviar a una subarea de la propia area
+// Asigna una demanda a una o varias subareas de la propia area.
 router.post('/:id/enviar-subarea', async (req, res) => {
+  let connection;
   try {
     const esUsuarioSubarea = req.user.rol === 'subarea_usuario';
     if (!['area_usuario', 'jefe_area', 'Administrador', 'Subadmin'].includes(req.user.rol)
@@ -1590,9 +1624,12 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'No tienes permiso para enviar a estas subareas' });
     }
 
-    const { subarea_id } = req.body;
-    if (!subarea_id) {
-      return res.status(400).json({ ok: false, error: 'subarea_id requerido' });
+    const subareaIdsRaw = Array.isArray(req.body.subarea_ids)
+      ? req.body.subarea_ids
+      : (req.body.subarea_id ? [req.body.subarea_id] : []);
+    const subareaIds = [...new Set(subareaIdsRaw.map(Number))];
+    if (!subareaIds.length || subareaIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      return res.status(400).json({ ok: false, error: 'Selecciona al menos una subarea valida' });
     }
 
     const [dem] = await db.execute('SELECT area_id, subarea_id FROM demandas WHERE id = ?', [req.params.id]);
@@ -1611,42 +1648,97 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       }
     }
 
-    const [sub] = await db.execute('SELECT id, area_id, nombre FROM subareas WHERE id = ?', [subarea_id]);
-    if (!sub.length) return res.status(404).json({ ok: false, error: 'Subarea no encontrada' });
-    if (Number(sub[0].area_id) !== Number(areaDestinoId)) {
-      return res.status(400).json({ ok: false, error: 'La subarea no pertenece a esta area' });
+    if (!await demandaDisponibleEnArea(req.params.id, areaDestinoId)) {
+      return res.status(404).json({ ok: false, error: 'La petición no está asignada a esta área' });
     }
-    if (perfilEnvio && !perfilEnvio.destinosNormalizados.has(normalizeLocationName(sub[0].nombre))) {
+
+    const [subareas] = await db.execute(
+      `SELECT id, area_id, nombre FROM subareas
+       WHERE id IN (${subareaIds.map(() => '?').join(', ')})`,
+      subareaIds
+    );
+    if (subareas.length !== subareaIds.length) {
+      return res.status(404).json({ ok: false, error: 'Una o más subareas no existen' });
+    }
+    subareas.sort((a, b) => subareaIds.indexOf(Number(a.id)) - subareaIds.indexOf(Number(b.id)));
+    if (subareas.some(subarea => Number(subarea.area_id) !== Number(areaDestinoId))) {
+      return res.status(400).json({ ok: false, error: 'Todas las subareas deben pertenecer a esta area' });
+    }
+    if (perfilEnvio && subareas.some(subarea =>
+      !perfilEnvio.destinosNormalizados.has(normalizeLocationName(subarea.nombre)))) {
       return res.status(403).json({
         ok: false,
-        error: 'Tu subarea no tiene permiso para enviar a este destino',
+        error: 'Tu subarea no tiene permiso para enviar a uno o más destinos',
       });
     }
 
-    let subareaAnterior = dem[0].subarea_id || '';
-    if (Number(areaDestinoId) === Number(dem[0].area_id)) {
-      await db.execute('UPDATE demandas SET subarea_id = ? WHERE id = ?', [subarea_id, req.params.id]);
-    } else {
-      const [asignacion] = await db.execute(
-        `SELECT subarea_id FROM demanda_areas
-         WHERE BINARY demanda_id = BINARY ? AND area_id = ?`,
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [lockedDemand] = await connection.execute(
+      'SELECT area_id FROM demandas WHERE BINARY id = BINARY ? FOR UPDATE',
+      [req.params.id]
+    );
+    if (!lockedDemand.length || Number(lockedDemand[0].area_id) !== Number(dem[0].area_id)) {
+      await connection.rollback();
+      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
+    if (Number(areaDestinoId) !== Number(lockedDemand[0].area_id)) {
+      const [areaAsignada] = await connection.execute(
+        `SELECT 1 FROM demanda_areas
+         WHERE BINARY demanda_id = BINARY ? AND area_id = ? FOR UPDATE`,
         [req.params.id, areaDestinoId]
       );
-      if (!asignacion.length) {
+      if (!areaAsignada.length) {
+        await connection.rollback();
         return res.status(404).json({ ok: false, error: 'La petición no está asignada a esta área' });
       }
-      subareaAnterior = asignacion[0].subarea_id || '';
-      await db.execute(
-        `UPDATE demanda_areas SET subarea_id = ?
-         WHERE BINARY demanda_id = BINARY ? AND area_id = ?`,
-        [subarea_id, req.params.id, areaDestinoId]
+    }
+
+    const [subareasAnteriores] = await connection.execute(
+      `SELECT sa.nombre
+       FROM demanda_area_subareas das
+       JOIN subareas sa ON sa.id = das.subarea_id AND sa.area_id = das.area_id
+       WHERE BINARY das.demanda_id = BINARY ? AND das.area_id = ?
+       FOR UPDATE`,
+      [req.params.id, areaDestinoId]
+    );
+    await connection.execute(
+      `DELETE FROM demanda_area_subareas
+       WHERE BINARY demanda_id = BINARY ? AND area_id = ?`,
+      [req.params.id, areaDestinoId]
+    );
+    for (const subarea of subareas) {
+      await connection.execute(
+        `INSERT INTO demanda_area_subareas (demanda_id, area_id, subarea_id, asignado_por)
+         VALUES (?, ?, ?, ?)`,
+        [req.params.id, areaDestinoId, subarea.id, req.user.id]
       );
     }
 
-    await db.execute(
+    const primeraSubareaId = subareas[0].id;
+    if (Number(areaDestinoId) === Number(lockedDemand[0].area_id)) {
+      await connection.execute(
+        'UPDATE demandas SET subarea_id = ? WHERE BINARY id = BINARY ?',
+        [primeraSubareaId, req.params.id]
+      );
+    } else {
+      await connection.execute(
+        `UPDATE demanda_areas SET subarea_id = ?
+         WHERE BINARY demanda_id = BINARY ? AND area_id = ?`,
+        [primeraSubareaId, req.params.id, areaDestinoId]
+      );
+    }
+
+    await connection.execute(
       `INSERT INTO historial_ediciones (demanda_id, editado_por, campos_editados) VALUES (?, ?, ?)`,
-      [req.params.id, req.user.id, JSON.stringify({ Subarea: { antes: subareaAnterior, despues: sub[0].nombre } })]
+      [req.params.id, req.user.id, JSON.stringify({
+        Subarea: {
+          antes: subareasAnteriores.map(subarea => subarea.nombre).join(', '),
+          despues: subareas.map(subarea => subarea.nombre).join(', '),
+        },
+      })]
     );
+    await connection.commit();
 
     const [rows] = await db.execute(
       `SELECT v.*, d.tipo_peticion AS tipo_peticion_actual
@@ -1662,7 +1754,16 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       data: aplicarContextoSubarea({ ...rows[0], ...details }, req),
     });
   } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[enviar-subarea] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
     res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
