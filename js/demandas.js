@@ -718,13 +718,17 @@ function _renderViewModal(d) {
 
   const btnTransferir = document.getElementById('btn-transferir-demanda');
   if (btnTransferir) {
-    const canTransfer = !_viewReadOnly && currentUser
+    const canTransfer = currentUser && (!_viewReadOnly
+      || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)))
       && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
-    btnTransferir.style.display = canTransfer ? '' : 'none';
+    btnTransferir.style.display = canTransfer && _currentPage !== 'consulta' ? '' : 'none';
   }
   const btnAsignarAreas = document.getElementById('btn-asignar-areas');
   if (btnAsignarAreas) {
-    btnAsignarAreas.style.display = !_viewReadOnly && puedeAsignarAreasMultiples() ? '' : 'none';
+    const puedeAsignarDesdeConsulta = currentUser
+      && isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area);
+    btnAsignarAreas.style.display = (!_viewReadOnly || puedeAsignarDesdeConsulta)
+      && puedeAsignarAreasMultiples() ? '' : 'none';
   }
   const btnImprimir = document.querySelector('#modal-ver .btn-row > button:first-child');
   if (btnImprimir) btnImprimir.style.display = '';
@@ -1184,14 +1188,14 @@ function openTransferModal(id) {
   closeModal('modal-ver');
   document.getElementById('transfer-comment').value = '';
   populateAreaSelect('transfer-area', true);
-  if (isFullAdmin(currentUser.rol)) {
-    const demanda = demandas.find(item => String(item.id) === String(id))
-      || _consultaDemandas.find(item => String(item.id) === String(id));
-    const select = document.getElementById('transfer-area');
-    Array.from(select.options).forEach(option => {
-      if (demanda && Number(option.value) === Number(demanda.area_id)) option.remove();
-    });
-  }
+  const demanda = demandas.find(item => String(item.id) === String(id))
+    || _consultaDemandas.find(item => String(item.id) === String(id));
+  const select = document.getElementById('transfer-area');
+  const areaOrigen = _areasCache.find(area => Number(area.id) === Number(demanda?.area_id));
+  const nombreAreaOrigen = normalizeAreaName(demanda?.area || areaOrigen?.nombre);
+  Array.from(select.options).forEach(option => {
+    if (normalizeAreaName(option.value) === nombreAreaOrigen) option.remove();
+  });
   document.getElementById('modal-transfer').classList.add('open');
 }
 
@@ -1220,12 +1224,15 @@ async function openAsignarAreasModal(id) {
   }
   areas
     .filter(area => area.activa
-      && Number(area.id) !== Number(isFullAdmin(currentUser.rol) ? demanda.area_id : currentUser.area_id)
-      && !yaAsignadas.has(Number(area.id)))
+      && Number(area.id) !== Number(demanda.area_id)
+      && (_viewReadOnly || isFullAdmin(currentUser.rol)
+        || Number(area.id) !== Number(currentUser.area_id)
+        || yaAsignadas.has(Number(area.id))))
     .forEach(area => {
       const option = document.createElement('option');
       option.value = area.id;
       option.textContent = area.nombre;
+      option.selected = yaAsignadas.has(Number(area.id));
       select.appendChild(option);
     });
 
@@ -1242,13 +1249,9 @@ async function openAsignarAreasModal(id) {
 async function confirmAsignarAreas() {
   const select = document.getElementById('asignar-areas-select');
   const areaIds = Array.from(select.selectedOptions).map(option => Number(option.value));
-  if (!areaIds.length) {
-    showToast('Selecciona al menos un área destino', 'error');
-    return;
-  }
 
   try {
-    const result = await apiAsignarDemandaAreas(transferId, areaIds);
+    const result = await apiAsignarDemandaAreas(transferId, areaIds, _viewReadOnly);
     const updatedAreas = (result.areas_asignadas || []).map(area => ({
       id: area.id,
       nombre: area.nombre || '',
@@ -1264,9 +1267,9 @@ async function confirmAsignarAreas() {
     filterArchivos();
     filterConsultaGlobal();
     if (selectedArea) filterAreaDetail();
-    if (demanda) _renderViewModal(demanda);
+    if (demanda || consulta) _renderViewModal(demanda || consulta);
     closeModal('modal-asignar-areas');
-    showToast('Petición asignada a las áreas seleccionadas', 'success');
+    showToast('Asignaciones de áreas actualizadas', 'success');
   } catch (err) {
     showToast(err.message || 'Error al asignar la petición', 'error');
   }
@@ -1289,13 +1292,7 @@ async function confirmTransfer() {
     afectadas.forEach(d => {
       d.historial = d.historial || [];
       d.historial.push({ fecha: fechaHoy(), area: areaName, comentario, de: d.area });
-      const areaAnteriorId = d.area_id;
-      d.areasAsignadas = [
-        { id: Number(area_destino_id), nombre: areaName, subarea_id: null, subarea: '' },
-        ...(d.areasAsignadas || []).filter(area =>
-          Number(area.id) !== Number(areaAnteriorId)
-          && Number(area.id) !== Number(area_destino_id)),
-      ];
+      d.areasAsignadas = [{ id: Number(area_destino_id), nombre: areaName, subarea_id: null, subarea: '' }];
       d.area   = areaName;
       d.area_id = Number(area_destino_id);
       d.subarea_id = null;

@@ -40,6 +40,19 @@ async function jefePuedeAsignarAreas(req) {
   return areasAutorizadasAsignacionMultiple.has(normalizeLocationName(rows[0]?.nombre));
 }
 
+async function jefePuedeOperarConsultaGlobal(req) {
+  if (req.user?.rol !== 'jefe_area' || !req.user.area_id) return false;
+  const [rows] = await db.execute(
+    `SELECT a.nombre
+     FROM usuarios u
+     JOIN areas a ON a.id = u.area_id
+     WHERE u.id = ? AND u.area_id = ? AND u.rol = 'jefe_area'
+       AND u.activo = 1 AND a.activa = 1`,
+    [req.user.id, req.user.area_id]
+  );
+  return normalizeLocationName(rows[0]?.nombre) === 'DIRECCION GENERAL';
+}
+
 async function demandaDisponibleEnArea(demandaId, areaId) {
   const [rows] = await db.execute(
     `SELECT 1
@@ -1132,6 +1145,7 @@ router.post('/', noConsulta, uploadAdjuntos, async (req, res) => {
 
 // Editar
 async function editarDemanda(req, res, consultaGlobal = false) {
+  let connection;
   try {
     const body = req.body;
 
@@ -1152,12 +1166,24 @@ async function editarDemanda(req, res, consultaGlobal = false) {
       return res.status(400).json({ ok: false, error: 'Tipo de petición no válido' });
     }
 
-    const [current] = await db.execute('SELECT * FROM demandas WHERE id = ?', [req.params.id]);
-    if (!current.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
-    const before = current[0];
-
     const scope    = consultaGlobal ? null : scopeArea(req);
     const subScope = scopeSubarea(req);
+    const transactionForAreaChange = 'area_id' in body && !scope;
+    const executor = transactionForAreaChange
+      ? (connection = await db.getConnection())
+      : db;
+    if (connection) await connection.beginTransaction();
+
+    const [current] = await executor.execute(
+      `SELECT * FROM demandas WHERE id = ?${connection ? ' FOR UPDATE' : ''}`,
+      [req.params.id]
+    );
+    if (!current.length) {
+      if (connection) await connection.rollback();
+      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
+    const before = current[0];
+
     if (scope && !await demandaDisponibleEnArea(req.params.id, scope)) {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
@@ -1165,6 +1191,7 @@ async function editarDemanda(req, res, consultaGlobal = false) {
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
     if ('estado' in body && body.estado !== before.estado) {
+      if (connection) await connection.rollback();
       return res.status(400).json({ ok: false, error: 'Para cambiar el estado debes adjuntar un documento usando el flujo de cambio de estado' });
     }
 
@@ -1204,21 +1231,39 @@ async function editarDemanda(req, res, consultaGlobal = false) {
       vals.push(parseFecha(s(body.fecha_demanda)));
     }
 
+    const cambiaAreaResponsable = 'area_id' in body && !scope
+      && Number(body.area_id) !== Number(before.area_id);
+    if (cambiaAreaResponsable) fields.push('subarea_id = NULL');
+
     if (!fields.length) {
+      if (connection) await connection.rollback();
       return res.status(400).json({ ok: false, error: 'Sin campos para actualizar' });
     }
 
     vals.push(req.params.id);
-    await db.execute(`UPDATE demandas SET ${fields.join(', ')} WHERE id = ?`, vals);
+    await executor.execute(`UPDATE demandas SET ${fields.join(', ')} WHERE id = ?`, vals);
+    if (cambiaAreaResponsable) {
+      await executor.execute(
+        'DELETE FROM demanda_area_subareas WHERE BINARY demanda_id = BINARY ?',
+        [req.params.id]
+      );
+      await executor.execute(
+        'DELETE FROM demanda_areas WHERE BINARY demanda_id = BINARY ?',
+        [req.params.id]
+      );
+    }
 
-    const [rows] = await db.execute(
+    const [rows] = await executor.execute(
       `SELECT v.*, d.tipo_peticion AS tipo_peticion_actual
        FROM v_demandas v
        JOIN demandas d ON d.id = v.id
        WHERE v.id = ?`,
       [req.params.id]
     );
-    if (!rows.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    if (!rows.length) {
+      if (connection) await connection.rollback();
+      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
     rows[0].tipo_peticion = rows[0].tipo_peticion_actual || rows[0].tipo_peticion || '';
 
     const labelMap = {
@@ -1264,15 +1309,25 @@ async function editarDemanda(req, res, consultaGlobal = false) {
     }
 
     if (Object.keys(changes).length > 0) {
-      await db.execute(
+      await executor.execute(
         `INSERT INTO historial_ediciones (demanda_id, editado_por, campos_editados) VALUES (?, ?, ?)`,
         [req.params.id, req.user.id, JSON.stringify(changes)]
       );
     }
 
+    if (connection) await connection.commit();
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[editar] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
     res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    if (connection) connection.release();
   }
 }
 
@@ -1438,9 +1493,11 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
         error: 'Solo las jefaturas de Dirección General y de Dirección de Construcción y Operación Hidráulica pueden asignar a varias áreas',
       });
     }
+    const desdeConsultaGlobal = req.body.consulta_global === true
+      && await jefePuedeOperarConsultaGlobal(req);
 
-    if (!Array.isArray(req.body.area_ids) || req.body.area_ids.length === 0) {
-      return res.status(400).json({ ok: false, error: 'Selecciona al menos un área destino' });
+    if (!Array.isArray(req.body.area_ids)) {
+      return res.status(400).json({ ok: false, error: 'La lista de áreas destino no es válida' });
     }
 
     const areaIds = [...new Set(req.body.area_ids.map(Number))];
@@ -1451,11 +1508,15 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
     const [dem] = await db.execute('SELECT id, area_id FROM demandas WHERE id = ?', [req.params.id]);
     if (!dem.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
 
-    const [destinos] = await db.execute(
-      `SELECT id, nombre FROM areas
-       WHERE activa = 1 AND id IN (${areaIds.map(() => '?').join(', ')})`,
-      areaIds
-    );
+    let destinos = [];
+    if (areaIds.length) {
+      const [rows] = await db.execute(
+        `SELECT id, nombre FROM areas
+         WHERE activa = 1 AND id IN (${areaIds.map(() => '?').join(', ')})`,
+        areaIds
+      );
+      destinos = rows;
+    }
     if (destinos.length !== areaIds.length) {
       return res.status(400).json({ ok: false, error: 'Una o más áreas destino no existen o están inactivas' });
     }
@@ -1472,8 +1533,9 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
     }
 
     const esAdmin = req.user.rol === 'Administrador';
-    const areaOrigenId = esAdmin ? Number(lockedDemand[0].area_id) : Number(req.user.area_id);
-    let demandaEnAreaDelUsuario = esAdmin
+    const areaResponsableId = Number(lockedDemand[0].area_id);
+    const areaOrigenId = esAdmin || desdeConsultaGlobal ? areaResponsableId : Number(req.user.area_id);
+    let demandaEnAreaDelUsuario = esAdmin || desdeConsultaGlobal
       || Number(lockedDemand[0].area_id) === areaOrigenId;
     if (!demandaEnAreaDelUsuario) {
       const [asignacionUsuario] = await connection.execute(
@@ -1488,19 +1550,41 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
       await connection.rollback();
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
-    if (areaIds.includes(areaOrigenId) || areaIds.includes(Number(lockedDemand[0].area_id))) {
+    const [existing] = await connection.execute(
+      `SELECT da.area_id, a.nombre
+       FROM demanda_areas da
+       JOIN areas a ON a.id = da.area_id
+       WHERE BINARY da.demanda_id = BINARY ?
+       FOR UPDATE`,
+      [req.params.id]
+    );
+    const existingIds = new Set(existing.map(row => Number(row.area_id)));
+    if (areaIds.includes(areaResponsableId)
+        || (!esAdmin && !desdeConsultaGlobal && areaIds.includes(areaOrigenId)
+          && !existingIds.has(areaOrigenId))) {
       await connection.rollback();
       return res.status(400).json({ ok: false, error: 'No selecciones tu propia área ni el área responsable como destino' });
     }
 
-    const [existing] = await connection.execute(
-      `SELECT area_id FROM demanda_areas
-       WHERE demanda_id = ? AND area_id IN (${areaIds.map(() => '?').join(', ')})
-       FOR UPDATE`,
-      [req.params.id, ...areaIds]
-    );
-    const existingIds = new Set(existing.map(row => Number(row.area_id)));
+    const areasRemovidas = existing.filter(area =>
+      Number(area.area_id) !== areaResponsableId
+      && !areaIds.includes(Number(area.area_id)));
     const nuevasAreas = destinos.filter(area => !existingIds.has(Number(area.id)));
+
+    if (areasRemovidas.length) {
+      const idsRemovidos = areasRemovidas.map(area => Number(area.area_id));
+      const placeholders = idsRemovidos.map(() => '?').join(', ');
+      await connection.execute(
+        `DELETE FROM demanda_area_subareas
+         WHERE BINARY demanda_id = BINARY ? AND area_id IN (${placeholders})`,
+        [req.params.id, ...idsRemovidos]
+      );
+      await connection.execute(
+        `DELETE FROM demanda_areas
+         WHERE BINARY demanda_id = BINARY ? AND area_id IN (${placeholders})`,
+        [req.params.id, ...idsRemovidos]
+      );
+    }
 
     for (const area of nuevasAreas) {
       await connection.execute(
@@ -1509,7 +1593,11 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
       );
     }
 
-    if (nuevasAreas.length) {
+    if (nuevasAreas.length || areasRemovidas.length) {
+      const areasFinales = [
+        ...existing.filter(area => !areasRemovidas.includes(area)),
+        ...nuevasAreas,
+      ];
       await connection.execute(
         `INSERT INTO historial_ediciones (demanda_id, editado_por, campos_editados)
          VALUES (?, ?, ?)`,
@@ -1518,8 +1606,8 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
           req.user.id,
           JSON.stringify({
             'Áreas asignadas': {
-              antes: '',
-              despues: nuevasAreas.map(area => area.nombre).join(', '),
+              antes: existing.map(area => area.nombre).join(', '),
+              despues: areasFinales.map(area => area.nombre).join(', '),
             },
           }),
         ]
@@ -1545,6 +1633,7 @@ router.post('/:id/asignar-areas', noConsulta, async (req, res) => {
 });
 
 router.post('/:id/transferir', noConsulta, async (req, res) => {
+  let connection;
   try {
     const esAdmin = req.user?.rol === 'Administrador';
     if (!esAdmin && (req.user?.rol !== 'jefe_area' || !req.user?.area_id)) {
@@ -1559,7 +1648,6 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
         return res.status(403).json({ ok: false, error: 'Solo el jefe de área de Dirección General puede enviar peticiones a otras áreas' });
       }
     }
-
     const area_destino_id = req.body.area_destino_id;
     const comentario      = s(req.body.comentario);
 
@@ -1567,45 +1655,67 @@ router.post('/:id/transferir', noConsulta, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'area_destino_id requerido' });
     }
 
-    const [dem] = await db.execute('SELECT area_id, estado FROM demandas WHERE id = ?', [req.params.id]);
-    if (!dem.length) return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [dem] = await connection.execute(
+      'SELECT area_id, estado FROM demandas WHERE id = ? FOR UPDATE',
+      [req.params.id]
+    );
+    if (!dem.length) {
+      await connection.rollback();
+      return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
+    }
     const areaOrigenId = Number(dem[0].area_id);
     if (!esAdmin && areaOrigenId !== Number(req.user.area_id)) {
+      await connection.rollback();
       return res.status(404).json({ ok: false, error: 'Demanda no encontrada' });
     }
     if (Number(area_destino_id) === areaOrigenId) {
+      await connection.rollback();
       return res.status(400).json({ ok: false, error: 'Selecciona un área distinta al área de origen' });
     }
 
-    const [areasDestino] = await db.execute(
+    const [areasDestino] = await connection.execute(
       'SELECT id FROM areas WHERE id = ? AND activa = 1 LIMIT 1',
       [Number(area_destino_id)]
     );
     if (!areasDestino.length) {
+      await connection.rollback();
       return res.status(400).json({ ok: false, error: 'El área destino no existe o está inactiva' });
     }
 
-    await db.execute(
+    await connection.execute(
       `INSERT INTO transferencias (demanda_id, area_origen_id, area_destino_id, comentario, transferido_por)
        VALUES (?, ?, ?, ?, ?)`,
       [req.params.id, areaOrigenId, Number(area_destino_id), comentario, req.user.id]
     );
 
-    await db.execute(
+    await connection.execute(
       "UPDATE demandas SET area_id = ?, subarea_id = NULL, estado = ? WHERE id = ?",
       [Number(area_destino_id), dem[0].estado, req.params.id]
     );
-    await db.execute(
-      `DELETE das FROM demanda_area_subareas das
-       LEFT JOIN demanda_areas da
-         ON BINARY da.demanda_id = BINARY das.demanda_id AND da.area_id = das.area_id
-       WHERE BINARY das.demanda_id = BINARY ? AND das.area_id = ? AND da.area_id IS NULL`,
-      [req.params.id, areaOrigenId]
+    await connection.execute(
+      'DELETE FROM demanda_area_subareas WHERE BINARY demanda_id = BINARY ?',
+      [req.params.id]
+    );
+    await connection.execute(
+      'DELETE FROM demanda_areas WHERE BINARY demanda_id = BINARY ?',
+      [req.params.id]
     );
 
+    await connection.commit();
     res.json({ ok: true });
   } catch (err) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackErr) {
+        log('ERROR', `[transferir] No se pudo revertir la transacción: ${rollbackErr.message}`);
+      }
+    }
     res.status(500).json({ ok: false, error: err.message });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

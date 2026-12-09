@@ -341,10 +341,10 @@ async function apiTransferirDemanda(id, area_destino_id, comentario) {
   });
 }
 
-async function apiAsignarDemandaAreas(id, area_ids) {
+async function apiAsignarDemandaAreas(id, area_ids, consultaGlobal = false) {
   const res = await apiFetch('/demandas/' + id + '/asignar-areas', {
     method: 'POST',
-    body: JSON.stringify({ area_ids }),
+    body: JSON.stringify({ area_ids, consulta_global: consultaGlobal }),
   });
   return res.data;
 }
