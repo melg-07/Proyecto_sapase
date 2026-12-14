@@ -640,6 +640,7 @@ async function confirmResolverObservacion() {
     closeModal('modal-resolver-observacion');
     showToast('Respuesta enviada y observación marcada como corregida', 'success');
     await Promise.all([renderObservaciones(), refreshReportesPendientes()]);
+    await refreshOpenDemandDetail(currentViewId);
   } catch (err) {
     showToast(err.message || 'Error al marcar la observación como corregida', 'error');
   }
@@ -661,11 +662,6 @@ async function viewDemanda(id, soloLectura = false) {
     const d = {
       ...base,
       ...fresh,
-      historial: fresh.historial?.length ? fresh.historial : (base.historial || []),
-      historialEstados: fresh.historialEstados?.length ? fresh.historialEstados : (base.historialEstados || []),
-      historialEdiciones: fresh.historialEdiciones?.length ? fresh.historialEdiciones : (base.historialEdiciones || []),
-      reportes: fresh.reportes?.length ? fresh.reportes : (base.reportes || []),
-      adjuntos: fresh.adjuntos?.length ? fresh.adjuntos : (base.adjuntos || []),
     };
     const idx = demandas.findIndex(x => String(x.id) === String(id));
     if (idx >= 0) demandas[idx] = d;
@@ -735,6 +731,26 @@ function _renderViewModal(d) {
   document.getElementById('modal-ver').classList.add('open');
 }
 
+async function refreshOpenDemandDetail(id) {
+  const modal = document.getElementById('modal-ver');
+  if (!modal || !modal.classList.contains('open') || String(currentViewId) !== String(id)) return;
+
+  try {
+    const raw = _viewReadOnly ? await apiGetDemandaConsultaGlobal(id) : await apiGetDemanda(id);
+    const fresh = normalizeDemanda(raw);
+    const idx = demandas.findIndex(item => String(item.id) === String(id));
+    if (idx >= 0) demandas[idx] = fresh;
+    const consultaIdx = _consultaDemandas.findIndex(item => String(item.id) === String(id));
+    if (consultaIdx >= 0) _consultaDemandas[consultaIdx] = fresh;
+    _renderViewModal(fresh);
+  } catch (err) {
+    showToast(
+      `Se guardó, pero no se pudo actualizar el detalle. Cierra y vuelve a abrir el folio. ${err.message}`,
+      'error'
+    );
+  }
+}
+
 async function changePrioridadView(id, selectEl) {
   const canChangePriority = currentUser
     && (isFullAdmin(currentUser.rol) || (isJefeArea(currentUser.rol) && isDireccionGeneralArea(currentUser.area)));
@@ -755,6 +771,7 @@ async function changePrioridadView(id, selectEl) {
     filterArchivos();
     if (selectedArea) filterAreaDetail();
     showToast('Prioridad actualizada', 'success');
+    await refreshOpenDemandDetail(id);
   } catch (err) {
     selectEl.value = demanda.prioridad || 'Media';
     showToast(err.message || 'Error al cambiar la prioridad', 'error');
@@ -1083,6 +1100,7 @@ async function deleteDemandaAdjunto(button) {
       renderEditAdjuntos(demanda);
     }
     showToast('Documento eliminado', 'success');
+    await refreshOpenDemandDetail(demandaId);
   } catch (err) {
     button.disabled = false;
     showToast(err.message || 'Error al eliminar el documento', 'error');
@@ -1155,6 +1173,7 @@ async function saveEditDemanda() {
     renderDashboard();
     closeModal('modal-edit-demanda');
     showToast('Demanda actualizada: ' + norm.folio, 'success');
+    await refreshOpenDemandDetail(currentViewId);
   } catch (err) {
     showToast(err.message || 'Error al actualizar demanda', 'error');
   }
@@ -1305,6 +1324,7 @@ async function confirmTransfer() {
     updateStats();
     showToast('Demanda enviada a: ' + areaName, 'success');
     closeModal('modal-transfer');
+    await refreshOpenDemandDetail(transferId);
   } catch (err) {
     showToast(err.message || 'Error al transferir demanda', 'error');
   }
@@ -1328,6 +1348,7 @@ async function confirmReportarProblema() {
     closeModal('modal-reportar-problema');
     showToast('Observación reportada', 'success');
     await refreshReportesPendientes();
+    await refreshOpenDemandDetail(reportarProblemaId);
   } catch (err) {
     showToast(err.message || 'Error al reportar la observación', 'error');
   }
@@ -1398,6 +1419,7 @@ async function confirmEnviarSubarea() {
     filterConsultaGlobal();
     closeModal('modal-enviar-subarea');
     showToast('Enviado a subareas: ' + subareaNames.join(', '), 'success');
+    await refreshOpenDemandDetail(enviarSubareaId);
   } catch (err) {
     showToast(err.message || 'Error al enviar a subarea', 'error');
   }

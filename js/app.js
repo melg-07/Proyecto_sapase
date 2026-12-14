@@ -534,6 +534,8 @@ async function changePrioridadArea(id, prioridad, selectEl) {
     if (d) { d.prioridad = prioridad; }
     if (selectEl) selectEl.dataset.prev = prioridad;
     filterArchivos();
+    showToast('Prioridad actualizada', 'success');
+    await refreshOpenDemandDetail(id);
   } catch (err) {
     showToast(err.message || 'Error al cambiar prioridad', 'error');
     if (selectEl && selectEl.dataset.prev) selectEl.value = selectEl.dataset.prev;
@@ -627,6 +629,7 @@ async function confirmCambioEstado() {
     closeModal('modal-cambio-estado');
     _pendingEstadoId = _pendingEstadoVal = _pendingEstadoSel = null;
     _pendingEditEstadoPayload = null;
+    await refreshOpenDemandDetail(id);
   } catch (err) {
     const errorMessage = err.message || 'Error al cambiar estado';
     showToast(
@@ -757,6 +760,7 @@ async function confirmSubirDocumentos() {
       const total = guardados.length;
       cancelSubirDocumentos();
       showToast(`${total} documento(s) agregado(s) a la petición`, 'success');
+      await refreshOpenDemandDetail(demandaId);
     } catch (err) {
       showToast(err.message || 'Error al agregar documentos a la petición', 'error');
     }
