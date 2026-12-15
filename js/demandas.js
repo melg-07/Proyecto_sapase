@@ -1403,7 +1403,6 @@ async function confirmEnviarSubarea() {
   const subareaIds = Array.from(sel.selectedOptions)
     .map(option => Number(option.value))
     .filter(id => Number.isSafeInteger(id) && id > 0);
-  if (!subareaIds.length) { showToast('Seleccione al menos una subarea', 'error'); return; }
   const subareaNames = (sel._subareas || [])
     .filter(subarea => subareaIds.includes(Number(subarea.id)))
     .map(subarea => subarea.nombre);
@@ -1418,7 +1417,9 @@ async function confirmEnviarSubarea() {
     filterArchivos();
     filterConsultaGlobal();
     closeModal('modal-enviar-subarea');
-    showToast('Enviado a subareas: ' + subareaNames.join(', '), 'success');
+    showToast(subareaIds.length
+      ? 'Enviado a subareas: ' + subareaNames.join(', ')
+      : 'Se quitaron las asignaciones a subareas', 'success');
     await refreshOpenDemandDetail(enviarSubareaId);
   } catch (err) {
     showToast(err.message || 'Error al enviar a subarea', 'error');

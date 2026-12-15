@@ -1738,8 +1738,8 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       ? req.body.subarea_ids
       : (req.body.subarea_id ? [req.body.subarea_id] : []);
     const subareaIds = [...new Set(subareaIdsRaw.map(Number))];
-    if (!subareaIds.length || subareaIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
-      return res.status(400).json({ ok: false, error: 'Selecciona al menos una subarea valida' });
+    if (subareaIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      return res.status(400).json({ ok: false, error: 'Una o más subareas no son validas' });
     }
 
     const [dem] = await db.execute('SELECT area_id, subarea_id FROM demandas WHERE id = ?', [req.params.id]);
@@ -1762,11 +1762,15 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'La petición no está asignada a esta área' });
     }
 
-    const [subareas] = await db.execute(
-      `SELECT id, area_id, nombre FROM subareas
-       WHERE id IN (${subareaIds.map(() => '?').join(', ')})`,
-      subareaIds
-    );
+    let subareas = [];
+    if (subareaIds.length) {
+      const [rows] = await db.execute(
+        `SELECT id, area_id, nombre FROM subareas
+         WHERE id IN (${subareaIds.map(() => '?').join(', ')})`,
+        subareaIds
+      );
+      subareas = rows;
+    }
     if (subareas.length !== subareaIds.length) {
       return res.status(404).json({ ok: false, error: 'Una o más subareas no existen' });
     }
@@ -1825,7 +1829,7 @@ router.post('/:id/enviar-subarea', async (req, res) => {
       );
     }
 
-    const primeraSubareaId = subareas[0].id;
+    const primeraSubareaId = subareas[0]?.id || null;
     if (Number(areaDestinoId) === Number(lockedDemand[0].area_id)) {
       await connection.execute(
         'UPDATE demandas SET subarea_id = ? WHERE BINARY id = BINARY ?',
