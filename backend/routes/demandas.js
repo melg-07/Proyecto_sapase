@@ -1385,7 +1385,7 @@ router.post('/:id/cambiar-estado', noConsulta, (req, res, next) => {
     const { estado } = req.body;
     const comentario = s(req.body.comentario);
 
-    if (!['Pendiente', 'En proceso', 'Atendida'].includes(estado)) {
+    if (!['Pendiente', 'En proceso', 'Atendida por el area', 'Finalizado'].includes(estado)) {
       if (req.file) fs.unlinkSync(req.file.path);
       return res.status(400).json({ ok: false, error: 'Estado no válido para este endpoint' });
     }

@@ -17,7 +17,8 @@ function closeSidebar() {
 function updateStats() {
   document.getElementById('stat-total').textContent      = demandas.length;
   document.getElementById('stat-pendientes').textContent = demandas.filter(d => d.estado === 'Pendiente').length;
-  document.getElementById('stat-atendidas').textContent  = demandas.filter(d => d.estado === 'Atendida').length;
+  document.getElementById('stat-atendidas').textContent  = demandas.filter(d => d.estado === 'Atendida por el area').length;
+  document.getElementById('stat-finalizadas').textContent = demandas.filter(d => d.estado === 'Finalizado').length;
   document.getElementById('stat-areas').textContent      = _areasCache.filter(a => a.activa).length;
 }
 
@@ -75,7 +76,8 @@ function _updateAreaInfoPanel(areaNombre) {
   const total      = lista.length;
   const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
   const enProceso  = lista.filter(d => d.estado === 'En proceso').length;
-  const atendidas  = lista.filter(d => d.estado === 'Atendida').length;
+  const atendidas  = lista.filter(d => d.estado === 'Atendida por el area').length;
+  const finalizadas = lista.filter(d => d.estado === 'Finalizado').length;
   const isAdmin    = currentUser && isAdminLevel(currentUser.rol);
 
   document.getElementById('area-info-num').textContent  = `AREA ${String(idx + 1).padStart(2, '0')}`;
@@ -103,7 +105,12 @@ function _updateAreaInfoPanel(areaNombre) {
       <div style="width:1px; background:#ddd; align-self:stretch;"></div>
       <div style="text-align:center;">
         <div style="font-size:18px; font-weight:700; color:#2E7D32;">${atendidas}</div>
-        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas</div>
+        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas por el area</div>
+      </div>
+      <div style="width:1px; background:#ddd; align-self:stretch;"></div>
+      <div style="text-align:center;">
+        <div style="font-size:18px; font-weight:700; color:#C62828;">${finalizadas}</div>
+        <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Finalizados</div>
       </div>
     </div>`;
   document.getElementById('area-info-toggle').innerHTML  = isAdmin
@@ -217,7 +224,7 @@ async function renderSubareasPanel() {
   const tbody = document.getElementById('subareas-panel-table');
   if (!tbody) return;
   if (!currentUser || !currentUser.area_id) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">Sin area asignada</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">Sin area asignada</td></tr>';
     return;
   }
 
@@ -230,7 +237,8 @@ async function renderSubareasPanel() {
       const total      = lista.length;
       const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
       const enProceso  = lista.filter(d => d.estado === 'En proceso').length;
-      const atendidas  = lista.filter(d => d.estado === 'Atendida').length;
+      const atendidas  = lista.filter(d => d.estado === 'Atendida por el area').length;
+      const finalizados = lista.filter(d => d.estado === 'Finalizado').length;
       return `
         <tr>
           <td>${s.nombre}</td>
@@ -238,10 +246,11 @@ async function renderSubareasPanel() {
           <td>${pendientes}</td>
           <td>${enProceso}</td>
           <td>${atendidas}</td>
+          <td>${finalizados}</td>
         </tr>`;
-    }).join('') || '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">Sin subareas</td></tr>';
+    }).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">Sin subareas</td></tr>';
   } catch (err) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">Error al cargar las subareas</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">Error al cargar las subareas</td></tr>';
   }
 }
 
@@ -255,7 +264,7 @@ async function renderAreasSubareasPanel() {
   const areasBody = document.getElementById('areas-subareas-table');
   if (!areasBody) return;
 
-  areasBody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">Cargando...</td></tr>';
+  areasBody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">Cargando...</td></tr>';
 
   try {
     _consultaDemandas = (await apiGetDemandasConsultaGlobal()).map(normalizeDemanda);
@@ -269,7 +278,7 @@ async function renderAreasSubareasPanel() {
     renderAreasSubareasRows();
     if (_areasSubareasSelectedId) await loadSelectedAreaSubareas(_areasSubareasSelectedId);
   } catch (err) {
-    areasBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">${_escapeFileName(err.message || 'Error al cargar las peticiones')}</td></tr>`;
+    areasBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">${_escapeFileName(err.message || 'Error al cargar las peticiones')}</td></tr>`;
   }
 }
 
@@ -319,7 +328,8 @@ function renderAreasSubareasRows() {
     const lista = _consultaDemandas.filter(d => demandaPerteneceArea(d, area.nombre));
     const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
     const enProceso = lista.filter(d => d.estado === 'En proceso').length;
-    const atendidas = lista.filter(d => d.estado === 'Atendida').length;
+    const atendidas = lista.filter(d => d.estado === 'Atendida por el area').length;
+    const finalizados = lista.filter(d => d.estado === 'Finalizado').length;
     const nombre = `${area.nombre}${!area.activa ? ' (Inactiva)' : ''}`;
     const areaRow = `
       <tr role="button" tabindex="0" aria-expanded="${selected}" style="cursor:pointer;${selected ? ' background:var(--cream);' : ''}"
@@ -330,16 +340,17 @@ function renderAreasSubareasRows() {
         <td>${pendientes}</td>
         <td>${enProceso}</td>
         <td>${atendidas}</td>
+        <td>${finalizados}</td>
       </tr>`;
     if (!selected) return areaRow;
 
     let subareasRows = '';
     if (_areasSubareasLoading) {
-      subareasRows = '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:12px;">Cargando subáreas...</td></tr>';
+      subareasRows = '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:12px;">Cargando subáreas...</td></tr>';
     } else if (_areasSubareasError) {
-      subareasRows = `<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:12px;">${_escapeFileName(_areasSubareasError)}</td></tr>`;
+      subareasRows = `<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:12px;">${_escapeFileName(_areasSubareasError)}</td></tr>`;
     } else if (!_areasSubareasSelectedSubareas.length) {
-      subareasRows = '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:12px;">Sin subáreas</td></tr>';
+      subareasRows = '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:12px;">Sin subáreas</td></tr>';
     } else {
       subareasRows = _areasSubareasSelectedSubareas.map(subarea => {
         const subareaDemandas = _consultaDemandas.filter(d =>
@@ -349,7 +360,8 @@ function renderAreasSubareasRows() {
         );
         const subareaPendientes = subareaDemandas.filter(d => d.estado === 'Pendiente').length;
         const subareaEnProceso = subareaDemandas.filter(d => d.estado === 'En proceso').length;
-        const subareaAtendidas = subareaDemandas.filter(d => d.estado === 'Atendida').length;
+        const subareaAtendidas = subareaDemandas.filter(d => d.estado === 'Atendida por el area').length;
+        const subareaFinalizadas = subareaDemandas.filter(d => d.estado === 'Finalizado').length;
         return `
           <tr style="background:#faf8f5;">
             <td><span style="padding-left:20px;">↳ ${_escapeFileName(subarea.nombre)}</span></td>
@@ -357,11 +369,12 @@ function renderAreasSubareasRows() {
             <td>${subareaPendientes}</td>
             <td>${subareaEnProceso}</td>
             <td>${subareaAtendidas}</td>
+            <td>${subareaFinalizadas}</td>
           </tr>`;
       }).join('');
     }
     return areaRow + subareasRows;
-  }).join('') || '<tr><td colspan="5" style="text-align:center; color:var(--gray); padding:20px;">No hay otras áreas para mostrar</td></tr>';
+  }).join('') || '<tr><td colspan="6" style="text-align:center; color:var(--gray); padding:20px;">No hay otras áreas para mostrar</td></tr>';
 }
 
 // Gestion de subareas
@@ -498,7 +511,8 @@ function filterAreaDetail() {
                 onchange="changeEstadoArea('${d.id}', this.value, this)">
           <option ${d.estado==='Pendiente'  ?'selected':''}>Pendiente</option>
           <option ${d.estado==='En proceso' ?'selected':''}>En proceso</option>
-          <option ${d.estado==='Atendida'   ?'selected':''}>Atendida</option>
+          <option ${d.estado==='Atendida por el area' ?'selected':''}>Atendida por el area</option>
+          <option ${d.estado==='Finalizado' ?'selected':''}>Finalizado</option>
         </select>
       </td>
       <td>

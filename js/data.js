@@ -302,7 +302,8 @@ function getInitials(name) {
 }
 
 function badgeClass(estado) {
-  if (estado === 'Atendida')   return 'badge-green';
+  if (estado === 'Atendida por el area') return 'badge-green';
+  if (estado === 'Finalizado') return 'badge-red';
   if (estado === 'En proceso') return 'badge-blue';
   return 'badge-gold';
 }

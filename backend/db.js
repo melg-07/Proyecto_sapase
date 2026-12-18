@@ -21,6 +21,7 @@ pool.initialization = pool.getConnection()
     conn.release();
     await ensureRolEnumSubadmin();
     await ensureDemandasSupportTables();
+    await ensureDemandaStatusEnums();
     await ensureDemandaAreasTable();
     await ensureDemandaAreaSubareasTable();
     await ensureObservacionesSchema();
@@ -51,7 +52,7 @@ async function ensureDemandasSupportTables() {
         ruta        VARCHAR(500) NOT NULL,
         tipo        VARCHAR(50) NOT NULL DEFAULT 'escaneo',
         creado_en   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        KEY idx_demanda_archivos_demanda (demanda_id)
+          KEY idx_demanda_archivos_demanda (demanda_id)
       ) ENGINE=InnoDB
     `);
   } catch (err) {
@@ -64,7 +65,7 @@ async function ensureDemandasSupportTables() {
         id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         demanda_id      VARCHAR(20) NOT NULL,
         estado_anterior VARCHAR(50),
-        estado_nuevo    ENUM('Pendiente','En proceso','Atendida') NOT NULL,
+        estado_nuevo    ENUM('Pendiente','En proceso','Atendida por el area','Finalizado') NOT NULL,
         archivo_nombre  VARCHAR(255),
         archivo_ruta    VARCHAR(500),
         comentario      TEXT NULL,
@@ -89,6 +90,49 @@ async function ensureDemandasSupportTables() {
   } catch (err) {
     console.error('⚠  No se pudo crear la tabla historial_ediciones:', err.message);
   }
+}
+
+async function ensureDemandaStatusEnums() {
+  try {
+    await migrateDemandaStatusEnum('demandas', 'estado', "NOT NULL DEFAULT 'Pendiente'");
+    await migrateDemandaStatusEnum('historial_estados', 'estado_nuevo', 'NOT NULL');
+  } catch (err) {
+    console.error('⚠  No se pudieron actualizar los estados de demandas:', err.message);
+    throw err;
+  }
+}
+
+async function migrateDemandaStatusEnum(table, column, nullability) {
+  const [rows] = await pool.execute(
+    `SELECT COLUMN_TYPE AS column_type
+     FROM information_schema.columns
+     WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
+    [table, column]
+  );
+  if (!rows.length) throw new Error(`No existe la columna ${table}.${column}`);
+
+  const currentType = String(rows[0].column_type).toLowerCase();
+  const hasLegacyStatus = currentType.includes("'atendida'");
+  const hasNewStatuses = currentType.includes("'pendiente'")
+    && currentType.includes("'en proceso'")
+    && currentType.includes("'atendida por el area'")
+    && currentType.includes("'finalizado'");
+  if (!hasLegacyStatus && hasNewStatuses) return;
+
+  await pool.execute(
+    `ALTER TABLE ${table} MODIFY ${column} ENUM('Pendiente','En proceso','Atendida','Atendida por el area','Finalizado') ${nullability}`
+  );
+  await pool.execute(
+    `UPDATE ${table} SET ${column} = 'Atendida por el area' WHERE ${column} = 'Atendida'`
+  );
+  if (table === 'historial_estados') {
+    await pool.execute(
+      "UPDATE historial_estados SET estado_anterior = 'Atendida por el area' WHERE estado_anterior = 'Atendida'"
+    );
+  }
+  await pool.execute(
+    `ALTER TABLE ${table} MODIFY ${column} ENUM('Pendiente','En proceso','Atendida por el area','Finalizado') ${nullability}`
+  );
 }
 
 async function ensureDemandaAreasTable() {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sistema de Gestión de Peticiones</title>
-  <link rel="stylesheet" href="css/styles.css?v=14.2">
+  <link rel="stylesheet" href="css/styles.css?v=14.3">
 </head>
 <body>
 
@@ -94,7 +94,11 @@
         </div>
         <div class="stat-card" style="border-color:#2E7D32;">
           <div class="stat-num" style="color:#2E7D32;" id="stat-atendidas">0</div>
-          <div class="stat-label">Atendidas</div>
+          <div class="stat-label">Atendidas por el area</div>
+        </div>
+        <div class="stat-card" style="border-color:#C62828;">
+          <div class="stat-num" style="color:#C62828;" id="stat-finalizadas">0</div>
+          <div class="stat-label">Finalizados</div>
         </div>
         <div class="stat-card" style="border-color:#1565C0;">
           <div class="stat-num" style="color:#1565C0;" id="stat-areas">0</div>
@@ -253,8 +257,9 @@
           <select id="filter-status" onchange="filterArchivos()">
             <option value="">Todos los estados</option>
             <option value="Pendiente">Pendiente</option>
-            <option value="Atendida">Atendida</option>
             <option value="En proceso">En proceso</option>
+            <option value="Atendida por el area">Atendida por el area</option>
+            <option value="Finalizado">Finalizado</option>
           </select>
           <select id="filter-prioridad" onchange="filterArchivos()">
             <option value="">Todas las prioridades</option>
@@ -299,8 +304,9 @@
           <select id="consulta-filter-status" onchange="filterConsultaGlobal()">
             <option value="">Todos los estados</option>
             <option value="Pendiente">Pendiente</option>
-            <option value="Atendida">Atendida</option>
             <option value="En proceso">En proceso</option>
+            <option value="Atendida por el area">Atendida por el area</option>
+            <option value="Finalizado">Finalizado</option>
           </select>
           <select id="consulta-filter-prioridad" onchange="filterConsultaGlobal()">
             <option value="">Todas las prioridades</option>
@@ -362,8 +368,9 @@
             <select id="area-filter-status" onchange="filterAreaDetail()">
               <option value="">Todos los estados</option>
               <option value="Pendiente">Pendiente</option>
-              <option value="Atendida">Atendida</option>
               <option value="En proceso">En proceso</option>
+              <option value="Atendida por el area">Atendida por el area</option>
+              <option value="Finalizado">Finalizado</option>
             </select>
             <select id="area-filter-prioridad" onchange="filterAreaDetail()">
               <option value="">Todas las prioridades</option>
@@ -452,7 +459,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Subarea</th><th>Total</th><th>Pendientes</th><th>En Proceso</th><th>Atendidas</th></tr>
+              <tr><th>Subarea</th><th>Total</th><th>Pendientes</th><th>En Proceso</th><th>Atendidas por el area</th><th>Finalizados</th></tr>
             </thead>
             <tbody id="subareas-panel-table"></tbody>
           </table>
@@ -472,7 +479,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Área / Subárea</th><th>Total</th><th>Pendientes</th><th>En Proceso</th><th>Atendidas</th></tr>
+              <tr><th>Área / Subárea</th><th>Total</th><th>Pendientes</th><th>En Proceso</th><th>Atendidas por el area</th><th>Finalizados</th></tr>
             </thead>
             <tbody id="areas-subareas-table"></tbody>
           </table>
@@ -562,8 +569,9 @@
         <select id="export-status">
           <option value="">Todos los estados</option>
           <option value="Pendiente">Pendiente</option>
-          <option value="Atendida">Atendida</option>
           <option value="En proceso">En proceso</option>
+          <option value="Atendida por el area">Atendida por el area</option>
+          <option value="Finalizado">Finalizado</option>
         </select>
       </div>
       <div class="field-group">
@@ -773,7 +781,8 @@
         <select id="ed-estado">
           <option value="Pendiente">Pendiente</option>
           <option value="En proceso">En proceso</option>
-          <option value="Atendida">Atendida</option>
+          <option value="Atendida por el area">Atendida por el area</option>
+          <option value="Finalizado">Finalizado</option>
         </select>
       </div>
       <div class="field-group" id="ed-prioridad-group">
@@ -1135,10 +1144,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="js/api.js?v=20.8"></script>
-<script src="js/data.js?v=21.0"></script>
+<script src="js/data.js?v=21.1"></script>
 <script src="js/auth.js?v=20.7"></script>
-<script src="js/app.js?v=15.1"></script>
-<script src="js/demandas.js?v=16.1"></script>
+<script src="js/app.js?v=15.2"></script>
+<script src="js/demandas.js?v=16.2"></script>
 <script src="js/usuarios.js?v=14.3"></script>
 <script src="js/configuracion.js?v=14.3"></script>
 <script src="js/exportar.js?v=15.0"></script>

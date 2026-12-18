@@ -376,7 +376,8 @@ function renderJefeArchivosSummary() {
   const renderConteos = lista => {
     const pendientes = lista.filter(d => d.estado === 'Pendiente').length;
     const enProceso = lista.filter(d => d.estado === 'En proceso').length;
-    const atendidas = lista.filter(d => d.estado === 'Atendida').length;
+    const atendidas = lista.filter(d => d.estado === 'Atendida por el area').length;
+    const finalizadas = lista.filter(d => d.estado === 'Finalizado').length;
     return `
       <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
         <div style="text-align:center;">
@@ -393,7 +394,11 @@ function renderJefeArchivosSummary() {
         </div>
         <div style="text-align:center;">
           <div style="font-size:18px; font-weight:700; color:#2E7D32;">${atendidas}</div>
-          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Atendidas por el area</div>
+        </div>
+        <div style="text-align:center;">
+          <div style="font-size:18px; font-weight:700; color:#C62828;">${finalizadas}</div>
+          <div style="font-size:10px; color:var(--gray); text-transform:uppercase; letter-spacing:.5px;">Finalizados</div>
         </div>
       </div>`;
   };
@@ -413,7 +418,7 @@ function renderJefeArchivosSummary() {
         ${renderConteos(pendientesEnvio)}
       </div>
       <div style="padding:10px 12px; border:1px solid #eee; border-radius:8px;">
-        <div style="font-size:11px; font-weight:700; color:var(--gray); margin-bottom:8px;">Enviadas a subarea / En proceso / Atendidas</div>
+        <div style="font-size:11px; font-weight:700; color:var(--gray); margin-bottom:8px;">Enviadas a subarea / En proceso / Atendidas por el area / Finalizados</div>
         ${renderConteos(enGestion)}
       </div>
     </div>`;
@@ -524,7 +529,8 @@ function renderArchivosTable(list) {
                 onchange="changeEstadoArea('${d.id}', this.value, this)">
           <option ${d.estado==='Pendiente'  ?'selected':''}>Pendiente</option>
           <option ${d.estado==='En proceso' ?'selected':''}>En proceso</option>
-          <option ${d.estado==='Atendida'   ?'selected':''}>Atendida</option>
+          <option ${d.estado==='Atendida por el area' ?'selected':''}>Atendida por el area</option>
+          <option ${d.estado==='Finalizado' ?'selected':''}>Finalizado</option>
         </select>` : `<span class="badge ${badgeClass(d.estado)}">${d.estado}</span>`}</td>
       <td>${isFullAdminUser || isAreaUsuarioRol || isJefeRol ? `
         <select style="font-size:11px; padding:3px 6px; border:1px solid #ddd; border-radius:4px;"
@@ -563,7 +569,7 @@ function renderArchivosTable(list) {
     const propiasEnGestion = enGestion.filter(d =>
       Number(d.subarea_id) === Number(currentUser.subarea_id));
     if (propiasEnGestion.length) {
-      html += dividerHtml('En proceso / Atendidas') + propiasEnGestion.map(rowHtml).join('');
+      html += dividerHtml('En proceso / Atendidas por el area / Finalizados') + propiasEnGestion.map(rowHtml).join('');
     }
     if (enviadasASubarea.length) {
       html += dividerHtml('Enviadas a subarea') + enviadasASubarea.map(rowHtml).join('');
@@ -571,8 +577,8 @@ function renderArchivosTable(list) {
   } else {
     if (enGestion.length && (pendientesEnvio.length || isSubareaUser)) {
       const label = isSubareaUser
-        ? 'En proceso / Atendidas'
-        : 'Enviadas a subarea / En proceso / Atendidas';
+        ? 'En proceso / Atendidas por el area / Finalizados'
+        : 'Enviadas a subarea / En proceso / Atendidas por el area / Finalizados';
       html += dividerHtml(label);
     }
     html += enGestion.map(rowHtml).join('');
